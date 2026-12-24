@@ -29,7 +29,7 @@ AutoClash 是一个以 Windows 为主的跨平台代理客户端。你可以让�
 
 ## 在 Android 和 Linux 上开始
 
-在 [Releases](https://github.com/aoeng/AutoClash/releases) 下载已签名的 APK 或 Linux x64 压缩包，核对同名 SHA-256 文件。[Android 安装说明](docs/10-android.md) · [Linux 服务安装与启动](docs/09-linux.md)
+在 [Releases](https://github.com/aoeng/AutoClash/releases) 下载已签名的 APK 或 Linux x64 压缩包，核对同名 SHA-256 文件。Android 只需下载一个 APK。常见 64 位 ARM 手机选 `arm64-v8a`，32 位 ARM 系统选 `armeabi-v7a`，x86-64 设备或模拟器选 `x86_64`。[Android 安装说明](docs/10-android.md) · [Linux 服务安装与启动](docs/09-linux.md)
 
 两端支持普通代理组、首个可用节点快速接入、后台测速和手选节点。节点页可搜索名称和地区、筛选 100 ms 以内的候选。尚未接入 Windows 的多组分流和跨重启配置恢复。
 

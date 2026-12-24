@@ -4,16 +4,28 @@
 
 ## 安装预览包
 
-从 [Releases](https://github.com/aoeng/AutoClash/releases) 下载以 `-android.apk` 结尾的已签名包和同名校验文件，核对文件摘要。最低 Android 7.0（API 24）。首次开启前添加可信订阅并授权 VPN。应用先以直连方式建立隧道，首个通过检测的节点可立即用于匹配的规则，其余节点在后台继续测试。可在节点页搜索已加载节点、筛选延迟、手选或恢复自动。
+从 [Releases](https://github.com/aoeng/AutoClash/releases) 下载与系统匹配的已签名 APK 及同名 `.sha256` 校验文件。最低 Android 7.0（API 24）。从 0.4.2+10 起每个 APK 均可独立安装，只需选择一个。
+
+| 文件名后缀 | 适用系统 |
+| --- | --- |
+| `-arm64-v8a.apk` | 64 位 ARM，常见于近年的 Android 手机和平板 |
+| `-armeabi-v7a.apk` | 32 位 ARM 系统，包括使用 32 位系统的部分 64 位芯片设备 |
+| `-x86_64.apk` | x86-64 Android 设备或模拟器 |
+
+已配置 ADB 时可用 `adb shell getprop ro.product.cpu.abilist` 查看设备支持的架构，优先选择列表中靠前的匹配项。三个包使用相同的应用 ID、签名和构建号。APK 内的原生库已压缩，安装时系统会将它们解压到设备上，请预留足够空间。
+
+首次开启前添加可信订阅并授权 VPN。应用先以直连方式建立隧道，首个通过检测的节点可立即用于匹配的规则，其余节点在后台继续测试。可在节点页搜索已加载节点、筛选延迟、手选或恢复自动。
 
 同包名的旧调试版若使用不同签名，系统会阻止覆盖。卸载会移除应用数据，请先妥善保存设置和订阅。真机安装、VPN 授权、网络切换和流量转发仍需验证。
 
 ## 发布签名
 
-GitHub Actions 构建未签名候选和 SHA-256。发布人核对工作流、提交及产物摘要后，在保存密钥的 Windows 用户账户下执行[签名脚本](../scripts/sign-android.ps1)。需要 PowerShell 7、Java 和 Android SDK Build Tools。脚本核对应用 ID 与版本，先对齐 APK 再签名，并校验 v2、v3 和证书指纹。只上传最终 APK 和对应的 SHA-256。
+GitHub Actions 使用 [Flutter 分架构打包](https://docs.flutter.dev/deployment/android#build-an-apk)，分别生成三个 `android-<ABI>-unsigned` 产物。每份包含 APK 和 SHA-256。发布人核对提交与产物摘要后，解压到同一目录，在保存密钥的 Windows 用户账户下执行[签名脚本](../scripts/sign-android.ps1)。需要 PowerShell 7、Java 和 Android SDK Build Tools。脚本核对应用 ID、架构与版本，先对齐 APK 再签名，并校验 v2、v3 和证书指纹。只上传最终 APK 和对应的 SHA-256。
 
 ```powershell
-./scripts/sign-android.ps1 -InputApk ./AutoClash-0.4.1-9-android-unsigned.apk -BuildTools "$env:ANDROID_HOME/build-tools/36.0.0"
+foreach ($abi in 'arm64-v8a','armeabi-v7a','x86_64') {
+    ./scripts/sign-android.ps1 -InputApk "./AutoClash-0.4.2-10-android-$abi-unsigned.apk" -BuildTools "$env:ANDROID_HOME/build-tools/36.0.0"
+}
 ```
 
 - 应用 ID 为 `dev.autoclash.autoclash`，发布证书 SHA-256 为 `d7ebe8b566f06d7e6b60d87b2d1e21438e0ed4e38099d22ff66397f1292cfb14`。

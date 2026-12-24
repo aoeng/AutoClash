@@ -3,13 +3,18 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful main package run with android-unsigned
+        description: Successful main package run with unsigned APKs
         required: true
         type: string
       draft_id:
-        description: Android and Linux draft release ID
+        description: Android preview draft release ID
         required: true
         type: string
+      abi:
+        description: APK architecture (universal only for legacy builds)
+        type: choice
+        required: true
+        options: [arm64-v8a, armeabi-v7a, x86_64, universal]
       sha256:
         description: SHA-256 of the complete locally signed APK
         required: true
@@ -28,6 +33,7 @@ jobs:
     env:
       RUN: ${{ inputs.run_id }}
       DRAFT: ${{ inputs.draft_id }}
+      ABI: ${{ inputs.abi }}
       DIGEST: ${{ inputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
@@ -42,16 +48,22 @@ jobs:
           repo="repos/$GITHUB_REPOSITORY"
           sha=$(gh api "$repo/actions/runs/$RUN" --jq 'select(.event=="push" and .head_branch=="main" and .path==".github/workflows/packages.yml" and .conclusion=="success") | .head_sha')
           tag=$(gh api "$repo/releases/$DRAFT" --jq 'select(.draft and .prerelease) | .tag_name')
-          [[ "$tag" =~ ^android-linux-v([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)$ ]]
-          file="AutoClash-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-android"
+          case "$ABI" in
+            arm64-v8a|armeabi-v7a|x86_64) suffix="-$ABI" ;;
+            universal) suffix="" ;;
+            *) exit 1 ;;
+          esac
+          [[ "$tag" =~ ^android(-linux)?-v([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)$ ]]
+          file="AutoClash-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-android$suffix"
           test -n "$sha"
           test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
           echo "FILE=$file" >> "$GITHUB_ENV"
+          echo "ARTIFACT=android$suffix-unsigned" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.run_id }}
-          name: android-unsigned
+          name: ${{ env.ARTIFACT }}
           path: transfer
       - name: Restore and verify exact signed bytes
         working-directory: transfer

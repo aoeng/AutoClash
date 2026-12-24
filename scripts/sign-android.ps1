@@ -11,9 +11,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $spec = Get-Content -LiteralPath (Join-Path $root 'apps/client/pubspec.yaml') -Raw
 if ($spec -notmatch '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)\s*$') { throw 'Invalid version' }
 $version, $build = $Matches[1], $Matches[2]
-$name = "AutoClash-$version-$build-android"
 $apk = Get-Item -LiteralPath $InputApk
-if ($apk.Name -cne "$name-unsigned.apk") { throw 'Unexpected input name' }
+$prefix = "AutoClash-$version-$build-android"
+if ($apk.Name -cnotmatch ('^' + [regex]::Escape($prefix) + '-(arm64-v8a|armeabi-v7a|x86_64)-unsigned\.apk$')) {
+    throw 'Expected a versioned, single-ABI Android candidate.'
+}
+$abi = $Matches[1]
+$name = "$prefix-$abi"
 $hash = (Get-FileHash -LiteralPath $apk.FullName -Algorithm SHA256).Hash
 $checksum = Get-Content -LiteralPath "$($apk.FullName).sha256" -Raw
 if ($checksum.Trim() -ne "$hash  $($apk.Name)") { throw 'Unsigned APK checksum mismatch' }
@@ -26,6 +30,7 @@ $meta = & (Join-Path $BuildTools 'aapt2.exe') dump badging $apk.FullName
 if ($LASTEXITCODE -or !($meta -like "package: name='dev.autoclash.autoclash' versionCode='$build' versionName='$version'*") -or ($meta -match '^application-debuggable')) {
     throw 'Check Android identity, version and release mode'
 }
+if (!($meta -ccontains "native-code: '$abi'")) { throw 'Android ABI does not match candidate name' }
 $ks = Join-Path $SigningDirectory 'android-release.p12'
 $sealed = Join-Path $SigningDirectory 'android-password.dpapi'
 $certificate = 'd7ebe8b566f06d7e6b60d87b2d1e21438e0ed4e38099d22ff66397f1292cfb14'

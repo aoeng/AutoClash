@@ -174,22 +174,37 @@ jobs:
           cd apps/desktop/mobile
           gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi=24 -tags=with_gvisor -ldflags="-s -w" -o ../../client/android/app/libs/autoclash.aar .
       - if: matrix.target == 'android'
-        name: Package unsigned Android APK
+        name: Package and check single-ABI Android APKs
         env:
           NAME: ${{ needs.version.outputs.name }}
         run: |
           set -euo pipefail
-          (cd apps/client && flutter build apk --release --no-pub)
-          apk=apps/client/build/app/outputs/flutter-apk/app-release.apk
-          test -s "$apk"
-          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            for so in libgojni libflutter libapp; do
-              grep -Fx "lib/$abi/$so.so" "$RUNNER_TEMP/apk-files"
-            done
-          done
-          cp "$apk" "$NAME-android-unsigned.apk"
-          sha256sum "$NAME-android-unsigned.apk" > "$NAME-android-unsigned.apk.sha256"
+          (cd apps/client && flutter build apk --release --no-pub --split-per-abi)
+          python3 -I -B scripts/check-android-apks.py "$NAME" apps/client/build/app/outputs/flutter-apk
+      - if: matrix.target == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-v8a-unsigned
+          path: AutoClash-*-android-arm64-v8a-unsigned.apk*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - if: matrix.target == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-armeabi-v7a-unsigned
+          path: AutoClash-*-android-armeabi-v7a-unsigned.apk*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - if: matrix.target == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-x86_64-unsigned
+          path: AutoClash-*-android-x86_64-unsigned.apk*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - if: matrix.target == 'apple'
         name: Build unsigned Apple hosts with PacketTunnel
         run: |
@@ -201,9 +216,10 @@ jobs:
           test -d "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app/Contents/PlugIns/PacketTunnel.appex"
           ditto -c -k --keepParent build/ios/iphoneos/Runner.app ../../AutoClash-ios-unsigned.zip
           ditto -c -k --keepParent "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app" ../../AutoClash-macos-unsigned.zip
-      - uses: actions/upload-artifact@v4
+      - if: matrix.target == 'apple'
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}-unsigned
+          name: apple-unsigned
           path: AutoClash-*-unsigned.*
           if-no-files-found: error
           retention-days: 7
