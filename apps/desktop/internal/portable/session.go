@@ -1,0 +1,216 @@
+// Package portable implements the ordinary proxy group shared by Linux and
+// the embedded packet engines. Only the host controls routing and socket I/O.
+package portable
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"sync"
+	"time"
+
+	"autoclash/apps/desktop/internal/core"
+	"autoclash/apps/desktop/internal/routing"
+	"autoclash/apps/desktop/internal/selection"
+	"autoclash/apps/desktop/internal/session"
+	"autoclash/apps/desktop/internal/subscription"
+)
+
+type Source struct {
+	ID  string `json:"id"`
+	URL string `json:"url"`
+}
+
+type DomainRule struct {
+	Domain  string        `json:"domain"`
+	Kind    string        `json:"kind"`
+	Group   routing.Group `json:"group"`
+	Process string        `json:"process"`
+	Network string        `json:"network"`
+	Port    uint16        `json:"port"`
+}
+
+type Command struct {
+	Offset  int           `json:"offset,omitempty"`
+	Version string        `json:"nodes_version,omitempty"`
+	Action  string        `json:"action"`
+	Sources []Source      `json:"sources"`
+	Rules   []DomainRule  `json:"rules"`
+	NodeID  string        `json:"node_id"`
+	Group   routing.Group `json:"group"`
+}
+
+type State struct {
+	Version   string                `json:"nodes_version,omitempty"`
+	Count     int                   `json:"node_count,omitempty"`
+	Offset    *int                  `json:"offset,omitempty"`
+	State     string                `json:"state"`
+	Message   string                `json:"message,omitempty"`
+	Tunnel    bool                  `json:"tunnel"`
+	Nodes     []selection.Candidate `json:"nodes,omitempty"`
+	Node      *selection.Candidate  `json:"node,omitempty"`
+	Manual    bool                  `json:"manual,omitempty"`
+	Measuring bool                  `json:"measuring,omitempty"`
+}
+
+// Summary keeps status polling independent of the size of the inventory.
+func (s State) Summary() State {
+	s.Count = len(s.Nodes)
+	s.Nodes = nil
+	s.Offset = nil
+	return s
+}
+
+// A stale cursor returns the new summary so the client can start over.
+func (s State) Page(version string, offset int) State {
+	page := s.Summary()
+	if version == "" || version != s.Version || offset < 0 || offset >= len(s.Nodes) {
+		return page
+	}
+	page.Nodes = s.Nodes[offset:min(offset+128, len(s.Nodes))]
+	page.Offset = &offset
+	return page
+}
+
+func ParseRules(inputs []DomainRule) ([]routing.Rule, bool) {
+	if len(inputs) > 4096 {
+		return nil, false
+	}
+	rules := make([]routing.Rule, 0, len(inputs))
+	for _, item := range inputs {
+		if item.Group != "" && item.Group != routing.GroupProxy || item.Process != "" || item.Port != 0 || item.Network != "" || len(item.Domain) > 1024 {
+			return nil, false
+		}
+		kind, err := routing.ParseKind(item.Kind)
+		if err != nil {
+			return nil, false
+		}
+		rule, err := routing.Parse(item.Domain, kind)
+		if err != nil {
+			return nil, false
+		}
+		rules = append(rules, rule)
+	}
+	return rules, true
+}
+
+// Resolve on the physical network and pin each node to a validated public IP.
+func prepareOutbound(ctx context.Context, node subscription.RuntimeNode, options subscription.FetchOptions) core.Outbound {
+	encoded, err := json.Marshal(node.Fields)
+	if err != nil {
+		return core.Outbound{}
+	}
+	defer clear(encoded)
+	var fields map[string]any
+	if json.Unmarshal(encoded, &fields) != nil {
+		return core.Outbound{}
+	}
+	checked, valid := subscription.RestoreRuntimeNode(node.Node.Name, fields)
+	if !valid || checked.Node.Fingerprint != node.Node.Fingerprint {
+		return core.Outbound{}
+	}
+	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	addresses, err := subscription.ResolvePublicWith(lookup, node.Node.Server, options.LookupHost)
+	if err != nil || len(addresses) == 0 {
+		return core.Outbound{}
+	}
+	address := addresses[0]
+	for _, ip := range addresses {
+		if ip.Unmap().Is4() {
+			address = ip.Unmap()
+			break
+		}
+	}
+	fields = checked.Fields
+	fields["server"] = address.String()
+	key := "servername"
+	if node.Node.Type == "trojan" || node.Node.Type == "hysteria2" {
+		key = "sni"
+	}
+	if fields[key] == nil && node.Node.Type != "ss" {
+		fields[key] = node.Node.Server
+	}
+	return core.Outbound{Name: node.Node.Fingerprint, Fields: fields}
+}
+
+func LoadSources(ctx context.Context, sources []Source, options subscription.FetchOptions) ([]session.SourceNodes, []core.Outbound, bool) {
+	imported := make([][]subscription.RuntimeNode, len(sources))
+	var fetchers sync.WaitGroup
+	work := make(chan int)
+	for range min(len(sources), 4) {
+		fetchers.Go(func() {
+			for i := range work {
+				if ctx.Err() != nil {
+					continue
+				}
+				fetch, cancel := context.WithTimeout(ctx, 15*time.Second)
+				imported[i], _ = subscription.FetchRuntimeWith(fetch, sources[i].URL, options)
+				cancel()
+			}
+		})
+	}
+	for i := range sources {
+		work <- i
+	}
+	close(work)
+	fetchers.Wait()
+	originals := make(map[string]subscription.RuntimeNode)
+	var groups []session.SourceNodes
+	const maxNodes = 4096
+	incomplete := false
+	for index, nodes := range imported {
+		if len(nodes) == 0 {
+			incomplete = true
+			continue
+		}
+		group := session.SourceNodes{SourceID: sources[index].ID}
+		for _, node := range nodes {
+			id := node.Node.Fingerprint
+			if _, ok := originals[id]; !ok {
+				if len(originals) >= maxNodes {
+					incomplete = true
+					continue
+				}
+				originals[id] = node
+			}
+			group.Nodes = append(group.Nodes, node.Node)
+		}
+		groups = append(groups, group)
+	}
+	aggregated := session.Aggregate(groups)
+	prepared := make([]core.Outbound, len(aggregated))
+	jobs := make(chan int)
+	var workers sync.WaitGroup
+	for range min(len(aggregated), 8) {
+		workers.Go(func() {
+			for index := range jobs {
+				if ctx.Err() != nil {
+					continue
+				}
+				prepared[index] = prepareOutbound(ctx, originals[aggregated[index].Node.Fingerprint], options)
+			}
+		})
+	}
+	for index := range aggregated {
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+	var outbounds []core.Outbound
+	for index, item := range prepared {
+		if item.Name == "" {
+			incomplete = true
+			delete(originals, aggregated[index].Node.Fingerprint)
+			continue
+		}
+		outbounds = append(outbounds, item)
+	}
+	for i := range groups {
+		groups[i].Nodes = slices.DeleteFunc(groups[i].Nodes, func(node subscription.Node) bool {
+			_, ok := originals[node.Fingerprint]
+			return !ok
+		})
+	}
+	return groups, outbounds, incomplete
+}

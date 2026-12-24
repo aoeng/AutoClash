@@ -1,0 +1,30 @@
+# Local toolchains and build output
+/.tools/
+/artifacts/
+/bin/
+/dist/
+**/.dart_tool/
+**/.flutter-plugins-dependencies
+**/build/
+
+# Local configuration and runtime data
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+*.dpapi
+*.key
+*.pfx
+*.p12
+*.jks
+*.keystore
+*.pem
+
+# Editors and OS metadata
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="600" viewBox="0 0 1100 600" font-family="Segoe UI, Microsoft YaHei, sans-serif">
+  <rect width="1100" height="600" fill="#F5F6F3"/>
+  <text x="20" y="30" font-size="14" font-weight="700" fill="#172420">主屏开关与标题状态 · 数据为虚构示例</text>
+
+  <rect x="20" y="50" width="340" height="250" rx="16" fill="#FFFFFF" stroke="#E8EAE5"/>
+  <circle cx="190" cy="125" r="40" fill="#FFFFFF" stroke="#C8CECA" stroke-width="2"/>
+  <g stroke="#5F6B66" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <line x1="190" y1="104" x2="190" y2="120"/>
+    <path d="M177 112 A18 18 0 1 0 203 112"/>
+  </g>
+  <text x="190" y="204" font-size="18" font-weight="700" fill="#172420" text-anchor="middle">未开启</text>
+  <text x="190" y="228" font-size="12" fill="#5F6B66" text-anchor="middle">流量由系统正常联网</text>
+
+  <rect x="380" y="50" width="340" height="250" rx="16" fill="#FFFFFF" stroke="#E8EAE5"/>
+  <circle cx="550" cy="125" r="54" fill="none" stroke="#E8EAE5" stroke-width="3"/>
+  <circle cx="550" cy="125" r="54" fill="none" stroke="#D9F372" stroke-width="3" stroke-dasharray="126 213" stroke-linecap="round" transform="rotate(-90 550 125)"/>
+  <circle cx="550" cy="125" r="40" fill="#FFFFFF" stroke="#D9F372" stroke-width="2"/>
+  <g stroke="#17493C" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <line x1="550" y1="104" x2="550" y2="120"/>
+    <path d="M537 112 A18 18 0 1 0 563 112"/>
+  </g>
+  <text x="550" y="204" font-size="18" font-weight="700" fill="#172420" text-anchor="middle">正在连接</text>
+  <text x="550" y="228" font-size="12" fill="#5F6B66" text-anchor="middle">测速 37 / 120 · 期间全部直连</text>
+
+  <rect x="740" y="50" width="340" height="250" rx="16" fill="#FFFFFF" stroke="#E8EAE5"/>
+  <circle cx="910" cy="125" r="54" fill="#D9F372" opacity="0.14"/>
+  <circle cx="910" cy="125" r="40" fill="#D9F372"/>
+  <g stroke="#17493C" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <line x1="910" y1="104" x2="910" y2="120"/>
+    <path d="M897 112 A18 18 0 1 0 923 112"/>
+  </g>
+  <text x="910" y="204" font-size="18" font-weight="700" fill="#172420" text-anchor="middle">已连接</text>
+  <text x="910" y="228" font-size="12" fill="#5F6B66" text-anchor="middle">东京 · 樱花-03 · 日本 · 东京</text>
+
+  <rect x="20" y="320" width="340" height="250" rx="16" fill="#FFFFFF" stroke="#E8EAE5"/>
+  <circle cx="190" cy="395" r="54" fill="none" stroke="#17493C" stroke-width="2"/>
+  <circle cx="190" cy="395" r="40" fill="#FFFFFF"/>
+  <g stroke="#17493C" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <line x1="190" y1="374" x2="190" y2="390"/>
+    <path d="M177 382 A18 18 0 1 0 203 382"/>
+  </g>
+  <text x="190" y="474" font-size="18" font-weight="700" fill="#172420" text-anchor="middle">已开启，暂无可用节点</text>
+  <text x="190" y="498" font-size="12" fill="#8A4F0B" text-anchor="middle">内置规则和代理名单暂不生效，全部直连</text>
+  <rect x="146" y="516" width="88" height="32" rx="10" fill="#FFF1DD"/>
+  <text x="190" y="537" font-size="12" font-weight="700" fill="#8A4F0B" text-anchor="middle">查看节点</text>
+
+  <rect x="380" y="320" width="340" height="250" rx="16" fill="#FFFFFF" stroke="#E8EAE5"/>
+  <circle cx="550" cy="395" r="54" fill="none" stroke="#B44540" stroke-width="2"/>
+  <circle cx="550" cy="395" r="40" fill="#FFFFFF"/>
+  <g stroke="#B44540" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <line x1="550" y1="374" x2="550" y2="390"/>
+    <path d="M537 382 A18 18 0 1 0 563 382"/>
+  </g>
+  <text x="550" y="474" font-size="18" font-weight="700" fill="#172420" text-anchor="middle">启动失败</text>
+  <text x="550" y="498" font-size="12" fill="#5F6B66" text-anchor="middle">权限被拒绝 · 系统联网已恢复</text>
+  <rect x="512" y="516" width="76" height="32" rx="10" fill="#D9F372"/>
+  <text x="550" y="537" font-size="12" font-weight="700" fill="#17493C" text-anchor="middle">重试</text>
+
+  <rect x="740" y="320" width="340" height="250" rx="16" fill="#FFFFFF" stroke="#E8EAE5"/>
+  <circle cx="910" cy="395" r="54" fill="none" stroke="#8A4F0B" stroke-width="2" stroke-dasharray="6 6"/>
+  <circle cx="910" cy="395" r="40" fill="#F5F6F3"/>
+  <g stroke="#8A4F0B" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <line x1="910" y1="374" x2="910" y2="390"/>
+    <path d="M897 382 A18 18 0 1 0 923 382"/>
+  </g>
+  <text x="910" y="474" font-size="18" font-weight="700" fill="#172420" text-anchor="middle">VPN 服务尚未接入</text>
+  <rect x="808" y="514" width="204" height="32" rx="10" fill="#FFF1DD"/>
+  <text x="910" y="535" font-size="12" font-weight="700" fill="#8A4F0B" text-anchor="middle">开发预览 · 开关不可用</text>
+</svg>

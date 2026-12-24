@@ -1,0 +1,229 @@
+name: AutoClash packages
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      mobile:
+        description: Include Android and unsigned Apple candidates
+        type: boolean
+        default: false
+      draft:
+        description: Create a desktop release draft from an existing version tag
+        type: boolean
+        default: false
+
+concurrency:
+  group: packages-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.2'
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
+      name: ${{ steps.identity.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: identity
+        shell: pwsh
+        run: |
+          $spec = Get-Content -Raw apps/client/pubspec.yaml
+          if ($spec -notmatch '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)\s*$') { throw "Invalid version" }
+          "tag=v$($Matches[1])+$($Matches[2])" >> $env:GITHUB_OUTPUT
+          "name=AutoClash-$($Matches[1])-$($Matches[2])" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$($Matches[1])+$($Matches[2])") { throw "Tag must match pubspec.yaml" }
+
+  check:
+    name: Windows x64
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: go test ./...
+        working-directory: apps/desktop
+      - run: go vet ./...
+        working-directory: apps/desktop
+      - run: flutter pub get --enforce-lockfile
+        working-directory: apps/client
+      - run: flutter analyze
+        working-directory: apps/client
+      - run: flutter test
+        working-directory: apps/client
+      - name: Package Windows x64
+        shell: pwsh
+        env:
+          FEED: ${{ vars.AUTOCLASH_FEED }}
+          UPDATE_KEY: ${{ vars.AUTOCLASH_UPDATE_PUBLIC }}
+        run: |
+          if ($env:GITHUB_REPOSITORY -eq 'aoeng/AutoClash') {
+            $pin = Get-Content .github/windows-update.json -Raw | ConvertFrom-Json
+            $env:FEED = $pin.feed
+            $env:UPDATE_KEY = $pin.publicKey
+            if (!$env:FEED -or !$env:UPDATE_KEY) { throw 'Missing official update channel' }
+          }
+          ./scripts/build-windows.ps1 -Installer -UpdateFeed $env:FEED -UpdatePublicKey $env:UPDATE_KEY
+          ./scripts/verify-windows-release.ps1 -RequireUpdateChannel:([bool]$env:FEED)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            artifacts/windows/installer/*.exe
+            artifacts/windows/installer/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux x64
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+      - run: go test ./... && go vet ./...
+        working-directory: apps/desktop
+      - name: Package Linux x64
+        env:
+          NAME: ${{ needs.version.outputs.name }}
+        run: |
+          bash scripts/build-linux.sh
+          bundle=apps/client/build/linux/x64/release/bundle
+          cp scripts/install-linux.sh docs/09-linux.md DISCLAIMER.md "$bundle/"
+          tar czf "$NAME-linux-x64.tar.gz" -C "$bundle" .
+          sha256sum "$NAME-linux-x64.tar.gz" > "$NAME-linux-x64.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: AutoClash-*-linux-x64.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
+
+  mobile:
+    if: inputs.mobile
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: android
+          - os: macos-latest
+            target: apple
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/mobile/go.mod
+          cache-dependency-path: apps/desktop/mobile/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - if: matrix.target == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install matching mobile tools
+        working-directory: apps/desktop/mobile
+        run: |
+          version="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
+          go install "golang.org/x/mobile/cmd/gomobile@$version"
+          go install "golang.org/x/mobile/cmd/gobind@$version"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+        working-directory: apps/client
+      - if: matrix.target == 'android'
+        name: Build Android with forwarding engine
+        env:
+          AUTOCLASH_UNSIGNED_APK: '1'
+        run: |
+          mkdir -p apps/client/android/app/libs
+          (cd apps/desktop/mobile && gomobile bind -target=android -androidapi=24 -tags=with_gvisor -o ../../client/android/app/libs/autoclash.aar .)
+          cd apps/client
+          flutter build apk --release
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
+          grep -E '^lib/arm64-v8a/libgojni\.so$' "$RUNNER_TEMP/apk-files"
+          cp "$apk" ../../AutoClash-android-unsigned.apk
+      - if: matrix.target == 'apple'
+        name: Build unsigned Apple hosts with PacketTunnel
+        run: |
+          bash apps/client/ios/AppleVPN/build-engine.sh
+          cd apps/client
+          flutter build ios --release --no-codesign
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release -derivedDataPath "$RUNNER_TEMP/mac" CODE_SIGNING_ALLOWED=NO build
+          test -d build/ios/iphoneos/Runner.app/PlugIns/PacketTunnel.appex
+          test -d "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app/Contents/PlugIns/PacketTunnel.appex"
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app ../../AutoClash-ios-unsigned.zip
+          ditto -c -k --keepParent "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app" ../../AutoClash-macos-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-unsigned
+          path: AutoClash-*-unsigned.*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.draft)
+    needs: [version, check, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    environment: release-draft
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-x64'
+          merge-multiple: true
+          path: packages
+      - name: Create draft only for a matching tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          NAME: ${{ needs.version.outputs.name }}
+        working-directory: packages
+        run: |
+          test "$GITHUB_REF_NAME" = "$TAG"
+          test -s "$NAME-windows-x64.exe"
+          test -s "$NAME-linux-x64.tar.gz"
+          sha256sum --check ./*.sha256
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$NAME" --generate-notes ./*.exe ./*.tar.gz ./*.sha256

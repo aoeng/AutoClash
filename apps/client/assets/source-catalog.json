@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "cataloguedAt": "2026-12-09T12:00:00+08:00",
+  "discovery": {
+    "method": "ai-curated-static-seed",
+    "githubSearchIncludedInProduct": false,
+    "activityWindowDays": 180,
+    "notes": "Initial public-source seed curated from GitHub repository search, publisher READMEs and directly linked release files. Repository activity is a freshness signal only. The catalog contains upstream source URLs and provenance, not fetched node configurations or credentials."
+  },
+  "defaultEnabled": false,
+  "requiresUserOptIn": true,
+  "sources": [
+    {
+      "id": "pawdroid-free-servers-sub",
+      "name": "Pawdroid 免费节点",
+      "publisherRepository": "https://github.com/Pawdroid/Free-servers",
+      "subscriptionUrl": "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
+      "formatHint": "auto-detect",
+      "lastPushedAt": "2026-12-09T08:04:26+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "README describes a public free subscription address, updated every six hours, and links directly to this endpoint.",
+      "repositoryLicense": "NOASSERTION",
+      "enabled": false
+    },
+    {
+      "id": "free-nodes-v2rayfree-sub",
+      "name": "free-nodes/v2rayfree 免费节点",
+      "publisherRepository": "https://github.com/free-nodes/v2rayfree",
+      "subscriptionUrl": "https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub",
+      "formatHint": "auto-detect",
+      "lastPushedAt": "2026-12-08T23:19:36+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "Public README labels this a free-node subscription and links to the repository endpoint.",
+      "repositoryLicense": "NOASSERTION",
+      "enabled": false
+    },
+    {
+      "id": "leon406-subcrawler-vless",
+      "name": "Leon406/SubCrawler VLESS",
+      "publisherRepository": "https://github.com/Leon406/SubCrawler",
+      "subscriptionUrl": "https://raw.githubusercontent.com/Leon406/SubCrawler/master/sub/share/vless",
+      "formatHint": "auto-detect",
+      "lastPushedAt": "2026-12-08T21:42:48+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "README publishes the VLESS subscription endpoint. Node availability is not guaranteed.",
+      "repositoryLicense": "GPL-3.0",
+      "enabled": false
+    },
+    {
+      "id": "leon406-subcrawler-hysteria2",
+      "name": "Leon406/SubCrawler Hysteria2",
+      "publisherRepository": "https://github.com/Leon406/SubCrawler",
+      "subscriptionUrl": "https://raw.githubusercontent.com/Leon406/SubCrawler/master/sub/share/hysteria2",
+      "formatHint": "auto-detect",
+      "lastPushedAt": "2026-12-08T21:42:48+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "README publishes the Hysteria2 subscription endpoint and notes that it is not speed-tested there.",
+      "repositoryLicense": "GPL-3.0",
+      "enabled": false
+    },
+    {
+      "id": "leon406-subcrawler-a11",
+      "name": "Leon406/SubCrawler 合并订阅",
+      "publisherRepository": "https://github.com/Leon406/SubCrawler",
+      "subscriptionUrl": "https://raw.githubusercontent.com/Leon406/SubCrawler/main/sub/share/a11",
+      "formatHint": "auto-detect",
+      "lastPushedAt": "2026-12-08T21:42:48+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "README labels this as an aggregated public subscription endpoint.",
+      "repositoryLicense": "GPL-3.0",
+      "enabled": false
+    },
+    {
+      "id": "peasoft-nomorewalls-mihomo",
+      "name": "peasoft/NoMoreWalls Mihomo",
+      "publisherRepository": "https://github.com/peasoft/NoMoreWalls",
+      "subscriptionUrl": "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.meta.yml",
+      "formatHint": "mihomo-yaml",
+      "lastPushedAt": "2026-12-08T23:08:51+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "README explicitly lists this raw Clash Meta subscription endpoint.",
+      "repositoryLicense": "NOASSERTION",
+      "enabled": false
+    },
+    {
+      "id": "mahdibland-shadowsocksaggregator-eternity",
+      "name": "MahdiBland Eternity Mihomo",
+      "publisherRepository": "https://github.com/mahdibland/V2RayAggregator",
+      "subscriptionUrl": "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/Eternity.yml",
+      "formatHint": "mihomo-yaml",
+      "lastPushedAt": "2026-12-08T23:57:21+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "V2RayAggregator README lists this public Clash-format endpoint from its linked aggregator repository.",
+      "repositoryLicense": "GPL-3.0",
+      "enabled": false
+    },
+    {
+      "id": "mahdibland-shadowsocksaggregator-eternity-air",
+      "name": "MahdiBland Eternity Air Mihomo",
+      "publisherRepository": "https://github.com/mahdibland/V2RayAggregator",
+      "subscriptionUrl": "https://raw.githubusercontent.com/mahdibland/ShadowsocksAggregator/master/EternityAir.yml",
+      "formatHint": "mihomo-yaml",
+      "lastPushedAt": "2026-12-08T23:57:21+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "V2RayAggregator README lists this public Clash-format endpoint from its linked aggregator repository.",
+      "repositoryLicense": "GPL-3.0",
+      "enabled": false
+    },
+    {
+      "id": "yaney01-chromego-merge-mihomo",
+      "name": "yaney01/chromego_merge Mihomo",
+      "publisherRepository": "https://github.com/yaney01/chromego_merge",
+      "subscriptionUrl": "https://raw.githubusercontent.com/yaney01/chromego_merge/main/sub/merged_proxies_new.yaml",
+      "formatHint": "mihomo-yaml",
+      "lastPushedAt": "2026-12-09T03:01:19+08:00",
+      "urlCheckedAt": "2026-12-09T12:00:00+08:00",
+      "urlCheck": "HEAD returned HTTP 200",
+      "readmeEvidence": "README describes a public subscription collection and links to this merged Mihomo-format YAML endpoint.",
+      "repositoryLicense": "WTFPL",
+      "enabled": false
+    }
+  ]
+}

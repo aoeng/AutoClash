@@ -1,0 +1,294 @@
+package mobile
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+
+	"autoclash/apps/desktop/internal/core"
+	"autoclash/apps/desktop/internal/portable"
+	"autoclash/apps/desktop/internal/probe"
+	"autoclash/apps/desktop/internal/routing"
+	"autoclash/apps/desktop/internal/selection"
+	"autoclash/apps/desktop/internal/session"
+	"github.com/metacubex/mihomo/tunnel"
+)
+
+// Mihomo has one process-wide executor. Start and Stop must complete in order
+// even when the OS creates a replacement VPN service during a network change.
+var lifecycle sync.Mutex
+var current *connection
+
+type connection struct {
+	mu        sync.Mutex
+	workers   sync.WaitGroup
+	network   *network
+	networkID string
+	sources   []portable.Source
+	history   *probe.History
+	state     portable.State
+	best      string
+	round     string
+	cancel    context.CancelFunc
+}
+
+const wireLimit = 1 << 20
+
+func decode(raw string) (portable.Command, bool) {
+	var req portable.Command
+	if len(raw) > wireLimit || json.Unmarshal([]byte(raw), &req) != nil || len(req.Sources) > 128 ||
+		(req.Group != "" && req.Group != routing.GroupProxy) {
+		return portable.Command{}, false
+	}
+	seen := map[string]bool{}
+	for _, s := range req.Sources {
+		parsed, err := url.Parse(s.URL)
+		if s.ID == "" || seen[s.ID] || err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+			return portable.Command{}, false
+		}
+		seen[s.ID] = true
+	}
+	return req, true
+}
+
+func encode(state portable.State) string {
+	for {
+		data, err := json.Marshal(state)
+		if err != nil || len(data) > wireLimit && len(state.Nodes) == 0 {
+			return `{"state":"failed","tunnel":false,"message":"无法读取隧道状态"}`
+		}
+		if len(data) <= wireLimit {
+			return string(data)
+		}
+		// Retain the real selection and keep the extension message bounded.
+		state.Nodes = state.Nodes[:len(state.Nodes)/2]
+		state.Message = "节点较多，仅显示部分测速结果"
+	}
+}
+
+func failed() string {
+	return encode(portable.State{State: "failed", Message: "无法启动转发引擎，请检查订阅、规则和 VPN 授权"})
+}
+
+// Start takes a borrowed descriptor. It returns only after Mihomo has
+// accepted the tunnel. Fetching and probing are asynchronous, initially DIRECT.
+func Start(fd int64, home, request string, protector Protector) string {
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
+	stopLocked()
+	req, ok := decode(request)
+	if !ok || req.Action != "start" || !filepath.IsAbs(home) || (runtime.GOOS == "android" && protector == nil) {
+		return failed()
+	}
+	rules, ok := portable.ParseRules(req.Rules)
+	n := &network{protector: protector}
+	if !ok || !openEngine(fd, home, n, rules) {
+		return failed()
+	}
+	c := &connection{network: n, networkID: rand.Text(), sources: req.Sources, history: probe.NewHistory(10), state: portable.State{State: "direct", Tunnel: true}}
+	current = c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refresh()
+	return encode(c.state.Summary())
+}
+
+// Status returns only the active network's display state.
+func Status() string {
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
+	if current == nil {
+		return encode(portable.State{State: "stopped"})
+	}
+	current.mu.Lock()
+	defer current.mu.Unlock()
+	return encode(current.state.Summary())
+}
+
+func (c *connection) invalidate() {
+	if c.cancel != nil {
+		c.cancel()
+	}
+	c.cancel = nil
+	c.round = ""
+	c.state.Measuring = false
+}
+
+func stopLocked() {
+	if current == nil {
+		return
+	}
+	c := current
+	current = nil
+	c.mu.Lock()
+	c.invalidate()
+	c.mu.Unlock()
+	activeNetwork.Store(nil)
+	c.workers.Wait()
+	closeEngine()
+}
+
+// Stop is safe to call after startup failure, withdrawal or a previous Stop.
+func Stop() {
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
+	stopLocked()
+}
+
+// Command changes only this session. Subscription changes require a new Start.
+func Command(request string) string {
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
+	c := current
+	if c == nil {
+		return encode(portable.State{State: "stopped"})
+	}
+	req, ok := decode(request)
+	if ok && req.Action == "stop" {
+		stopLocked()
+		return encode(portable.State{State: "stopped"})
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !ok || len(req.Sources) != 0 {
+		return c.reject("命令无效，配置未更改")
+	}
+	switch req.Action {
+	case "nodes":
+		return encode(c.state.Page(req.Version, req.Offset))
+	case "rules":
+		rules, valid := portable.ParseRules(req.Rules)
+		if !valid || !replaceRules(rules) {
+			return c.reject("规则无效，仍在使用上一次配置")
+		}
+	case "select", "auto":
+		id := c.best
+		if req.Action == "select" {
+			id = req.NodeID
+		}
+		i := slices.IndexFunc(c.state.Nodes, func(n selection.Candidate) bool { return n.ID == id })
+		if i < 0 || !setChoice(tunnel.Proxies(), id) {
+			return c.reject("该节点已不可用")
+		}
+		c.state.Node = &c.state.Nodes[i]
+		c.state.Manual = req.Action == "select"
+	case "initialize":
+		if len(c.sources) == 0 {
+			return c.reject("请先启用订阅")
+		}
+		c.refresh()
+	case "cancel":
+		c.invalidate()
+		c.state.Message = "已取消测速"
+	case "status", "clear_failures":
+	default:
+		return c.reject("无法识别命令")
+	}
+	return encode(c.state.Summary())
+}
+
+func (c *connection) reject(message string) string {
+	state := c.state
+	state.Message = message
+	return encode(state.Summary())
+}
+
+func (c *connection) refresh() {
+	if c.cancel != nil || len(c.sources) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	c.cancel = cancel
+	round := rand.Text()
+	c.round = round
+	c.state.Measuring = true
+	c.state.Message = "正在刷新订阅"
+	history := probe.NewHistory(10)
+	history.Restore(c.history.Snapshot())
+	c.workers.Go(func() {
+		defer cancel()
+		groups, outbounds, incomplete := portable.LoadSources(ctx, c.sources, c.network.fetchOptions())
+		fields := make(map[string]map[string]any, len(outbounds))
+		for _, out := range outbounds {
+			fields[out.Name] = out.Fields
+		}
+		completed := 0
+		tester := httpsProbe{fields: fields, completed: func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			completed++
+			if c.round == round && ctx.Err() == nil {
+				c.state.Message = fmt.Sprintf("HTTPS 测速 %d / %d", completed, len(fields))
+			}
+		}}
+		result, err := session.Run(ctx, groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6}, history, tester)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.round != round {
+			return
+		}
+		c.finishRound(ctx, err, result, history, outbounds, incomplete)
+	})
+}
+
+// The source list and physical network are immutable for this connection.
+// Commit only a complete, current round, including its private history.
+func (c *connection) finishRound(ctx context.Context, err error, result session.Outcome, history *probe.History, outbounds []core.Outbound, incomplete bool) {
+	defer c.invalidate()
+	if err != nil || ctx.Err() != nil {
+		c.state.Message = "测速未完成，保留当前出口"
+		return
+	}
+	next := portable.State{State: "direct", Tunnel: true}
+	if incomplete {
+		next.Message = "部分来源或节点未能载入"
+	}
+	best, id := "", "DIRECT"
+	valid := map[string]bool{}
+	if result.Found {
+		best = result.Selected.ID
+		id = best
+		next.State = "running"
+		next.Node = &result.Selected
+		for i := range result.Candidates {
+			node := &result.Candidates[i]
+			if !node.ProbeSucceeded {
+				continue
+			}
+			valid[node.ID] = true
+			next.Nodes = append(next.Nodes, *node)
+			if c.state.Manual && c.state.Node != nil && c.state.Node.ID == node.ID {
+				id = node.ID
+				next.Node = node
+				next.Manual = true
+			}
+		}
+		slices.SortStableFunc(next.Nodes, func(a, b selection.Candidate) int {
+			if a.RecentSuccessRate > b.RecentSuccessRate {
+				return -1
+			}
+			if a.RecentSuccessRate < b.RecentSuccessRate {
+				return 1
+			}
+			return a.LatencyMillis - b.LatencyMillis
+		})
+	}
+	outbounds = slices.DeleteFunc(outbounds, func(out core.Outbound) bool { return !valid[out.Name] })
+	if !replaceNodes(outbounds, id) {
+		if !replaceNodes(nil, "DIRECT") {
+			c.state = portable.State{State: "failed", Message: "无法确认直连出口"}
+			return
+		}
+		next = portable.State{State: "direct", Tunnel: true, Message: "节点加载失败，已恢复直连"}
+		best = ""
+	}
+	next.Version = rand.Text()
+	c.history, c.state, c.best = history, next, best
+}

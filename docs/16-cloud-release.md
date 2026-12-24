@@ -1,0 +1,42 @@
+# 云端构建与发布
+
+## 构建候选包
+
+推送 `main` 会自动执行 [AutoClash packages](../.github/workflows/packages.yml)。工作流从 [pubspec.yaml](../apps/client/pubspec.yaml) 读取版本，从 Go 模块读取工具链版本。Flutter 固定为 3.50.2。Windows 和 Linux 并行构建。可在 [Actions](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 手动运行，勾选 `mobile` 增加移动和 Apple 任务。
+
+| 目标 | 内容 | 公开稳定版前的检查 |
+| --- | --- | --- |
+| Windows x64 | Go 测试与 vet、Flutter 分析与测试、Inno Setup 安装包、SHA-256 和离线包检查 | 正式代码签名、升级服务及网络恢复实测 |
+| Linux x64 | Go 测试与 vet、Flutter 压缩包、助手、安装脚本和校验文件 | 按 [Linux 说明](09-linux.md) 另备核对过摘要的 Mihomo，并验收 systemd 与 TUN |
+| Android | 根据移动模块构建 AAR，检查 APK 中的 arm64 引擎，保留未签名 APK | 离线签名，验收授权、重连和分流 |
+| iOS、macOS | 构建共享引擎和未签名应用，检查内嵌 PacketTunnel 扩展 | 独立签名、授权配置和真机验收，不能直接安装或上架 |
+
+桌面候选保留 14 天，移动和 Apple 候选保留 7 天。推送与源码版本一致的标签（如 `v0.4.0+8`）会重新构建并创建桌面 Release 草稿。手动运行时可以选择已存在的版本标签并勾选 `draft`。只有草稿任务具有内容写权限。可给 `release-draft` 环境配置人工审核。未签名移动端和 Apple 候选不加入草稿。
+
+**预览版** 在发布草稿时勾选 **Set as a pre-release**，说明签名状态和待验收项。预览版仅供手动下载，不部署到稳定通道。不要把同一构建号的预览包换成内容不同的正式包，正式发布时请递增构建号。
+
+## Windows 签名更新
+
+官方 Windows 构建从[通道配置](../.github/windows-update.json)读取 Ed25519 公钥与清单地址。自动更新由用户主动开启，客户端会拒绝重定向、无效签名、过期清单和构建号不高于当前版本的安装包。未预置信任信息的旧版须手动升级一次。首个正式版发布前清单可以不存在。
+
+1. 提高版本与构建号，推送匹配的标签。检查构建结果并下载草稿中的 Windows 安装包，在可信环境完成验收和 Windows 发布者签名。
+2. 在签名机上使用与该发布标签一致且已审查的源码。将最终安装包放入独立目录，使用 PowerShell 7 和 Go 执行下方命令。脚本从当前 Windows 用户的 DPAPI 存储读取密钥，经管道传给签名工具，核对公钥并生成、复核清单和校验文件。私钥不得放入仓库、构建机、工作流或 Release。
+
+   ```powershell
+   pwsh -File ./scripts/sign-windows-release.ps1 -Directory C:\Release\AutoClash
+   ```
+
+3. 以最终安装包及其 `.sha256` 替换草稿中的同名文件，添加 `manifest.json`。人工核对标签、源码、完整产物及许可后，作为最新正式版发布。
+4. [更新工作流](../.github/workflows/update-feed.yml)使用默认分支的验证工具，检查触发事件与最新正式版的标签、签名、有效期、平台、大小及摘要。全部通过后，将安装包和清单部署到专用 [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) 站点。部署会替换整个项目站点。须将 Pages 来源设为 GitHub Actions，允许受信任的发布标签和默认分支部署。
+5. 清单有效期为 30 天。到期前对同一份最终安装包续签，替换最新正式版的清单，再从默认分支手动运行更新工作流并勾选确认。如果需要回退功能，用更高构建号发布修复版。
+
+签名机默认密钥文件为 `%LOCALAPPDATA%\AutoClash-Release\signing\windows-ed25519.dpapi`，仅复制该文件不能保证在另一账户或设备上恢复。迁移前需制定密钥恢复或轮换方案。
+
+独立分支仓库不会自动接入官方通道。可在自有仓库配置 `AUTOCLASH_FEED` 和 `AUTOCLASH_UPDATE_PUBLIC` 两个 Actions 变量，按[自建通道说明](15-windows-release.md)管理密钥并手动部署到独立站点。两项都留空将禁用更新。
+
+## 待验收
+
+- Windows 安装包及服务 2.5 的首次安装、覆盖、移除和异常恢复。分别测试系统代理和 TUN，核对手选、黑名单与临时规则在后台和重新附加后的行为。
+- 长时间托盘驻留、连续开关窗口、资源管理器重启、休眠唤醒及切网。记录宿主、助手和内核合计 CPU、工作集及恢复耗时。
+- 五平台工具链及产物检查，移动端和 Apple 的设备签名，公开发布前的许可、隐私和渠道审核。
+- 在独立测试通道验证清单被修改、安装包摘要错误、过期、旧构建号时均拒绝更新。确认启用自动更新后，安装只发生在用户明确退出且网络连接已释放时。

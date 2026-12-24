@@ -1,0 +1,212 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"autoclash/apps/desktop/internal/catalog"
+	"autoclash/apps/desktop/internal/core"
+	"autoclash/apps/desktop/internal/routing"
+)
+
+// This opt-in test enables the installed service and changes Windows routes.
+func TestInstalledTunServiceSmoke(t *testing.T) {
+	if os.Getenv("AUTOCLASH_SMOKE_TUN") != "1" {
+		t.Skip("set AUTOCLASH_SMOKE_TUN=1 to exercise the installed Windows service")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	connection, err := connectService(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	_ = connection.SetDeadline(time.Now().Add(40 * time.Second))
+	encoder, decoder := json.NewEncoder(connection), json.NewDecoder(connection)
+	send := func(action string) {
+		t.Helper()
+		request := command{Action: action, QuickStart: action == "start"}
+		if request.QuickStart {
+			request.GroupRules = []domainRule{{
+				Process: "autoclash-fixture.exe", Domain: "example.com", Kind: "subtree",
+				Network: "udp", Port: 27015, Group: routing.GroupGame,
+			}}
+		}
+		if err := encoder.Encode(request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(wanted string) state {
+		t.Helper()
+		for {
+			var snapshot state
+			if err := decoder.Decode(&snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.State == wanted {
+				return snapshot
+			}
+			if snapshot.State == "failed" || snapshot.State == "stopped" {
+				t.Fatalf("expected %s, got %s: %s", wanted, snapshot.State, snapshot.Message)
+			}
+		}
+	}
+	read("stopped")
+	send("start")
+	read("connecting")
+	if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
+		t.Fatal("Windows must route traffic through the grouped TUN interface")
+	}
+	t.Log("Windows selected AutoClash TUN with a compound application rule loaded")
+	resolver := net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
+		},
+	}
+	dnsContext, stopDNS := context.WithTimeout(ctx, 4*time.Second)
+	addresses, err := resolver.LookupNetIP(dnsContext, "ip4", "example.com")
+	stopDNS()
+	if err != nil || len(addresses) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(addresses[0]) {
+		t.Errorf("DNS via the TUN did not return a fake address: %v", err)
+	} else {
+		t.Log("DNS query returned a Mihomo fake IP through the TUN adapter")
+	}
+	if first := os.Getenv("AUTOCLASH_SMOKE_TUN_URL"); first != "" {
+		transport := &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
+		client := &http.Client{Transport: transport, Timeout: 9 * time.Second}
+		response, err := client.Get(first)
+		if err != nil {
+			t.Errorf("HTTPS through active system routes: %v", err)
+		} else {
+			_ = response.Body.Close()
+			t.Logf("HTTPS through active system routes returned %s", response.Status)
+		}
+		transport.CloseIdleConnections()
+	}
+	send("stop")
+	if snapshot := read("stopped"); snapshot.Tunnel || core.TunnelReady() {
+		t.Fatal("Windows still prefers the TUN after stop")
+	}
+	t.Log("TUN stopped and system routes released")
+	send("start")
+	read("connecting")
+	read("direct")
+	if err := connection.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for core.TunnelReady() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("TUN route still active after the client disconnected")
+		case <-tick.C:
+		}
+	}
+	t.Log("client disconnect released the TUN routes")
+}
+
+// This opt-in test offers all bundled sources to the installed TUN service.
+func TestInstalledTunCatalogSmoke(t *testing.T) {
+	if os.Getenv("AUTOCLASH_SMOKE_CATALOG") != "1" {
+		t.Skip("set AUTOCLASH_SMOKE_CATALOG=1 to test public subscription nodes over TUN")
+	}
+	file, err := os.Open(filepath.Join("..", "..", "..", "..", "data", "sources", "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	seed, err := catalog.Read(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := command{Action: "start", Rules: []domainRule{{Domain: "google.com", Kind: "subtree"}}}
+	for _, item := range seed.Sources {
+		request.Sources = append(request.Sources, source{ID: item.ID, URL: item.SubscriptionURL})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	connection, err := connectService(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	deadline, _ := ctx.Deadline()
+	if err := connection.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	encoder, decoder := json.NewEncoder(connection), json.NewDecoder(connection)
+	if err := encoder.Encode(request); err != nil {
+		t.Fatal(err)
+	}
+	var snapshot state
+	lastProgress := time.Now()
+	for {
+		snapshot = state{}
+		if err := decoder.Decode(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.State == "running" || snapshot.State == "direct" || snapshot.State == "failed" {
+			break
+		}
+		if snapshot.Message != "" && time.Since(lastProgress) >= 15*time.Second {
+			t.Log(snapshot.Message)
+			lastProgress = time.Now()
+		}
+	}
+	t.Logf("%s，%d 个节点通过测速", snapshot.Message, len(snapshot.Nodes))
+	if snapshot.State != "running" || !snapshot.Tunnel || snapshot.Node == nil || !core.TunnelReady() {
+		t.Fatalf("cannot verify proxy egress in state %q", snapshot.State)
+	}
+	t.Logf("automatic selection: %s %s, %d ms", snapshot.Node.Country, snapshot.Node.City, snapshot.Node.LatencyMillis)
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
+		},
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		addresses, err := resolver.LookupNetIP(ctx, "ip4", host)
+		if err != nil {
+			return nil, err
+		}
+		if len(addresses) != 1 || !netip.MustParsePrefix("198.18.0.0/16").Contains(addresses[0]) {
+			return nil, &net.DNSError{Err: "expected a Mihomo Fake-IP mapping", Name: host}
+		}
+		return dialer.DialContext(ctx, "tcp4", net.JoinHostPort(addresses[0].String(), port))
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 15 * time.Second}
+	for _, target := range []struct {
+		url    string
+		status int
+	}{
+		{"https://www.google.com/generate_204", http.StatusNoContent},
+		{"https://www.iana.org/", http.StatusOK},
+	} {
+		response, err := client.Get(target.url)
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != target.status {
+			t.Errorf("%s returned %s, want %d", target.url, response.Status, target.status)
+		} else {
+			t.Logf("%s returned %s through the TUN Fake-IP mapping", target.url, response.Status)
+		}
+	}
+}
