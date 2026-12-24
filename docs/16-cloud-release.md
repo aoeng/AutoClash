@@ -2,13 +2,13 @@
 
 ## 构建候选包
 
-推送 `main` 会自动执行 [AutoClash packages](../.github/workflows/packages.yml)。工作流从 [pubspec.yaml](../apps/client/pubspec.yaml) 读取版本，从 Go 模块读取工具链版本。Flutter 固定为 3.50.2。Windows 和 Linux 并行构建。可在 [Actions](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 手动运行，勾选 `mobile` 增加移动和 Apple 任务。
+推送 `main` 会自动执行 [AutoClash packages](../.github/workflows/packages.yml)。工作流从 [pubspec.yaml](../apps/client/pubspec.yaml) 读取版本，从 Go 模块读取工具链版本。Flutter 固定为 3.50.2。Windows、Linux 和 Android 并行构建。可在 [Actions](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 手动运行，勾选 `apple` 才会增加 Apple 任务。
 
 | 目标 | 内容 | 公开稳定版前的检查 |
 | --- | --- | --- |
 | Windows x64 | Go 测试与 vet、Flutter 分析与测试、Inno Setup 安装包、SHA-256 和离线包检查 | 正式代码签名、升级服务及网络恢复实测 |
-| Linux x64 | Go 测试与 vet、Flutter 压缩包、助手、安装脚本和校验文件 | 按 [Linux 说明](09-linux.md) 另备核对过摘要的 Mihomo，并验收 systemd 与 TUN |
-| Android | 根据移动模块构建 AAR，检查 APK 中的 arm64 引擎，保留未签名 APK | 离线签名，验收授权、重连和分流 |
+| Linux x64 | Go 测试与 vet、Flutter 压缩包、助手、安装脚本和校验文件 | 按 [Linux 说明](09-linux.md) 核对内置 Mihomo 并验收 systemd 与 TUN |
+| Android | 执行移动引擎测试，检查三个 ABI 的本机库，保留未签名 APK 和摘要 | [本机签名](10-android.md)，验收授权、重连和分流 |
 | iOS、macOS | 构建共享引擎和未签名应用，检查内嵌 PacketTunnel 扩展 | 独立签名、授权配置和真机验收，不能直接安装或上架 |
 
 桌面候选保留 14 天，移动和 Apple 候选保留 7 天。推送与源码版本一致的标签（如 `v0.4.0+8`）会重新构建并创建桌面 Release 草稿。手动运行时可以选择已存在的版本标签并勾选 `draft`。只有草稿任务具有内容写权限。可给 `release-draft` 环境配置人工审核。未签名移动端和 Apple 候选不加入草稿。

@@ -148,7 +148,15 @@ class AutoClashVpnService : VpnService() {
                                 current.ready = true
                                 main.removeCallbacks(timeout)
                                 VpnSession.state = result.toString()
-                                notifyState(if (result.getString("state") == "direct") "全部直连" else "已开启分流")
+                                val direct = result.getString("state") == "direct"
+                                val measuring = result.optBoolean("measuring")
+                                notifyState(when {
+                                    measuring && direct -> "直连 · 正在测速"
+                                    measuring -> "分流 · 后台测速"
+                                    direct -> "全部直连"
+                                    result.optBoolean("manual") -> "分流 · 手动选点"
+                                    else -> "分流 · 自动选点"
+                                })
                             } else current.stop("引擎未确认 TUN 已启用")
                         }
                         "connecting" -> VpnSession.state = vpnState("connecting")

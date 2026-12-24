@@ -7,6 +7,7 @@ import 'package:autoclash/features/home/application/native_vpn_controller.dart';
 import 'package:autoclash/features/home/application/native_vpn_transport.dart';
 import 'package:autoclash/features/home/domain/vpn_snapshot.dart';
 import 'package:autoclash/features/home/presentation/home_page.dart';
+import 'package:autoclash/features/home/presentation/nodes_page.dart';
 import 'package:autoclash/features/rules/application/rules_controller.dart';
 import 'package:autoclash/features/subscriptions/application/subscriptions_controller.dart';
 import 'package:autoclash/features/subscriptions/domain/subscription_source.dart';
@@ -230,6 +231,39 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(controller.snapshot.phase, VpnPhase.failed);
     expect(controller.snapshot.message, isNot(contains('private')));
+  });
+
+  testWidgets('原生节点按地区和延迟筛选，选择仍使用节点 ID', (tester) async {
+    host.messages.add(
+      jsonEncode({
+        'state': 'running',
+        'tunnel': true,
+        'node': node,
+        'nodes': [
+          node,
+          {'id': 'b', 'name': 'Second', 'country': 'Japan', 'latency_ms': 160},
+        ],
+      }),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: NodesPage(controller: controller),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'japan');
+    await tester.pumpAndSettle();
+    expect(find.text('Node'), findsNothing);
+    expect(find.text('Second'), findsOneWidget);
+    await tester.tap(find.text('≤ 100 ms'));
+    await tester.pumpAndSettle();
+    expect(find.text('Second'), findsNothing);
+    await tester.tap(find.text('≤ 100 ms'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Second'));
+    await tester.pump();
+    expect(host.sent.last, {'action': 'select', 'node_id': 'b'});
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('窄屏原生节点空状态直达订阅，不发起 VPN 连接', (tester) async {

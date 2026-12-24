@@ -2,6 +2,23 @@
 
 阶段 7C 采用同进程 `VpnService`，宿主负责系统授权、通知、TUN 文件描述符和物理网络，Go 引擎负责转发与选点。Flutter 使用 `autoclash/vpn`，`command` 接收 Windows 命令 JSON 字符串，`status` 无参数。两个方法均返回 Windows 状态 JSON 字符串，启动时先返回 `connecting`，由 Flutter 轮询 `status` 取得后续结果。
 
+## 安装预览包
+
+从 [Releases](https://github.com/aoeng/AutoClash/releases) 下载以 `-android.apk` 结尾的已签名包和同名校验文件，核对文件摘要。最低 Android 7.0（API 24）。首次开启前添加可信订阅并授权 VPN。应用先以直连方式建立隧道，首个通过检测的节点可立即用于匹配的规则，其余节点在后台继续测试。可在节点页搜索已加载节点、筛选延迟、手选或恢复自动。
+
+同包名的旧调试版若使用不同签名，系统会阻止覆盖。卸载会移除应用数据，请先妥善保存设置和订阅。真机安装、VPN 授权、网络切换和流量转发仍需验证。
+
+## 发布签名
+
+GitHub Actions 构建未签名候选和 SHA-256。发布人核对工作流、提交及产物摘要后，在保存密钥的 Windows 用户账户下执行[签名脚本](../scripts/sign-android.ps1)。需要 PowerShell 7、Java 和 Android SDK Build Tools。脚本核对应用 ID 与版本，先对齐 APK 再签名，并校验 v2、v3 和证书指纹。只上传最终 APK 和对应的 SHA-256。
+
+```powershell
+./scripts/sign-android.ps1 -InputApk ./AutoClash-0.4.1-9-android-unsigned.apk -BuildTools "$env:ANDROID_HOME/build-tools/36.0.0"
+```
+
+- 应用 ID 为 `dev.autoclash.autoclash`，发布证书 SHA-256 为 `d7ebe8b566f06d7e6b60d87b2d1e21438e0ed4e38099d22ff66397f1292cfb14`。
+- 默认密钥目录为 `%LOCALAPPDATA%\AutoClash-Release\signing`。密钥库为 `android-release.p12`，密码用当前用户 DPAPI 保护，单独存入 `android-password.dpapi`。后续版本必须沿用签名密钥，迁移或重装前需在原账户下做好可恢复的加密备份。不要上传密钥或加密密码文件。
+
 ## Go 桥接约定
 
 Android 应用模块按 `apps/client/android/app/libs/autoclash.aar` 是否存在选择 `src/engine` 或 `src/noEngine` 实现。`gomobile bind` 导出 `mobile.Mobile` 和 `mobile.Protector`，Go 包名为 `mobile`。AAR 由 Go 子模块构建，二进制留在本地构建目录。缺少 AAR 时，点击开启返回 `failed` 和「当前版本未集成 Android 转发引擎」，系统继续使用原网络。

@@ -49,7 +49,7 @@ class LinuxVpnTransport implements NativeVpnTransport {
   @override
   bool get pollsStatus => false;
   @override
-  bool get supportsMeasurement => false;
+  bool get supportsMeasurement => true;
   @override
   Future<String> status() => throw UnsupportedError('Linux streams snapshots');
 

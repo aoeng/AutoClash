@@ -30,6 +30,8 @@ class NodesPage extends StatefulWidget {
 }
 
 class _NodesPageState extends State<NodesPage> {
+  final _search = TextEditingController();
+  bool _lowLatency = false;
   VpnController get controller => widget.controller;
   WindowsProxyController? get windows => widget.windows;
   @override
@@ -50,6 +52,7 @@ class _NodesPageState extends State<NodesPage> {
   @override
   void dispose() {
     windows?.watchMeasurements(false);
+    _search.dispose();
     super.dispose();
   }
 
@@ -64,6 +67,19 @@ class _NodesPageState extends State<NodesPage> {
         animation: Listenable.merge([vpn, native?.subscriptions]),
         builder: (context, _) {
           final snapshot = controller.snapshot;
+          final query = _search.text.trim().toLowerCase();
+          final nodes = native == null || (query.isEmpty && !_lowLatency)
+              ? snapshot.nodes
+              : snapshot.nodes
+                    .where(
+                      (n) =>
+                          (!_lowLatency ||
+                              (n.latencyMs != null && n.latencyMs! <= 100)) &&
+                          (query.isEmpty ||
+                              n.name.toLowerCase().contains(query) ||
+                              n.region.toLowerCase().contains(query)),
+                    )
+                    .toList(growable: false);
           final windows = this.windows;
           final background = windows?.background;
           final measurement =
@@ -114,7 +130,9 @@ class _NodesPageState extends State<NodesPage> {
                   child: ListTile(
                     title: Text(
                       native.nodeCount == 0
-                          ? '暂无可用节点'
+                          ? (native.measuring ? '正在测速' : '暂无可用节点')
+                          : query.isNotEmpty || _lowLatency
+                          ? '匹配 ${nodes.length} / ${snapshot.nodes.length}'
                           : '${native.nodeCount} 个可用节点',
                     ),
                     trailing:
@@ -126,16 +144,56 @@ class _NodesPageState extends State<NodesPage> {
                         : null,
                   ),
                 ),
-                if (native.canMeasure)
+                if (native.canMeasure || native.nodeCount > 0)
                   SliverToBoxAdapter(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: OutlinedButton(
-                          onPressed: native.toggleMeasurement,
-                          child: Text(native.measuring ? '取消测速' : '重新测速'),
-                        ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (native.nodeCount > 0)
+                            TextField(
+                              controller: _search,
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(Icons.search, size: 19),
+                                hintText: native.hasMoreNodes
+                                    ? '搜索已加载节点'
+                                    : '搜索名称或地区',
+                                suffixIcon: _search.text.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        tooltip: '清空搜索',
+                                        icon: const Icon(Icons.close, size: 18),
+                                        onPressed: () =>
+                                            setState(_search.clear),
+                                      ),
+                              ),
+                            ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 10,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (native.nodeCount > 0)
+                                FilterChip(
+                                  label: const Text('≤ 100 ms'),
+                                  selected: _lowLatency,
+                                  onSelected: (value) =>
+                                      setState(() => _lowLatency = value),
+                                ),
+                              if (native.canMeasure)
+                                OutlinedButton(
+                                  onPressed: native.toggleMeasurement,
+                                  child: Text(
+                                    native.measuring ? '取消测速' : '重新测速',
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (native.measuring)
+                            const LinearProgressIndicator(minHeight: 2),
+                        ],
                       ),
                     ),
                   ),
@@ -154,13 +212,13 @@ class _NodesPageState extends State<NodesPage> {
                     ),
                   ),
                 ),
-              if (windows?.grouped != true && snapshot.nodes.isNotEmpty)
+              if (windows?.grouped != true && nodes.isNotEmpty)
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                   sliver: SliverList.builder(
-                    itemCount: snapshot.nodes.length,
+                    itemCount: nodes.length,
                     itemBuilder: (context, index) {
-                      final node = snapshot.nodes[index];
+                      final node = nodes[index];
                       final selected =
                           node.selectionId == snapshot.node?.selectionId;
                       return Padding(

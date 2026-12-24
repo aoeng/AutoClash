@@ -61,6 +61,35 @@ func TestInvalidStartAndStop(t *testing.T) {
 	}
 }
 
+func TestEarlyExitRespectsSession(t *testing.T) {
+	log.SetLevel(log.SILENT)
+	C.SetHomeDir(t.TempDir())
+	defer tunnel.UpdateProxies(nil, nil)
+	c := &connection{networkID: "one", round: "current", state: portable.State{State: "direct", Tunnel: true, Measuring: true}}
+	fields := map[string]any{"type": "http", "server": "example.org", "port": 8443}
+	n := selection.Candidate{ID: "first", NetworkID: "one", RoundID: "old", ProbeSucceeded: true}
+	c.acceptFirst(t.Context(), n, fields)
+	n.NetworkID, n.RoundID = "other", "current"
+	c.acceptFirst(t.Context(), n, fields)
+	n.NetworkID = "one"
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c.acceptFirst(ctx, n, fields)
+	if c.state.Node != nil {
+		t.Fatal("invalid first exit accepted")
+	}
+	c.acceptFirst(t.Context(), n, fields)
+	if c.state.Node == nil || !c.state.Measuring || c.state.Version == "" || c.best != "first" {
+		t.Fatal("missing provisional choice")
+	}
+	c.state.Manual = true
+	n.ID = "other"
+	c.acceptFirst(t.Context(), n, fields)
+	if !c.state.Manual || c.state.Node.ID != "first" {
+		t.Fatal("replaced manual choice")
+	}
+}
+
 func TestSelectionAndCancellation(t *testing.T) {
 	log.SetLevel(log.SILENT)
 	C.SetHomeDir(t.TempDir())

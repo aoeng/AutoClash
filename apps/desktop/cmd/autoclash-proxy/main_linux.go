@@ -21,6 +21,7 @@ import (
 	"autoclash/apps/desktop/internal/probe"
 	"autoclash/apps/desktop/internal/routing"
 	"autoclash/apps/desktop/internal/selection"
+	"autoclash/apps/desktop/internal/session"
 )
 
 const socketPath = "/run/autoclash.sock"
@@ -128,7 +129,7 @@ type connection struct {
 	network string
 	best    selection.Candidate
 	current state
-	samples *probe.History
+	groups  []session.SourceNodes
 }
 
 func (c *connection) choice() string {
@@ -179,14 +180,31 @@ func serve(parent context.Context, conn net.Conn) {
 	history := probe.NewHistory(20)
 	var active *connection
 	var pending chan *connection
-	var progress chan string
+	var scan *linuxScan
+	var events <-chan scanEvent
+	stopScan := func() {
+		if scan != nil {
+			scan.stop()
+			scan, events = nil, nil
+			active.current.Measuring = false
+		}
+	}
+	rescan := func() {
+		if scan != nil || active == nil || len(active.groups) == 0 {
+			return
+		}
+		scan = startScan(ctx, active.network, active.groups, history, &engineProbe{client: active.engine.Client})
+		events = scan.updates
+		active.current.Measuring = true
+	}
 	var stopJob context.CancelFunc
 	var exited <-chan struct{}
 	closeSession := func() {
+		stopScan()
 		if pending != nil {
 			stopJob()
 			active = <-pending
-			pending, progress = nil, nil
+			pending = nil
 		}
 		if active != nil && active.engine != nil {
 			active.engine.Close()
@@ -211,17 +229,27 @@ func serve(parent context.Context, conn net.Conn) {
 			if !healthy {
 				fail("网络或 TUN 路由已变化，请重新开启")
 			}
-		case message := <-progress:
-			emit(state{State: "connecting", Message: message})
+		case event := <-events:
+			if !active.applyScan(ctx, event) {
+				fail("网络已变化或节点切换失败，已停用隧道")
+				continue
+			}
+			if event.first == nil {
+				stopScan()
+				if event.err == nil {
+					history = event.samples
+				}
+			}
+			emit(active.current)
 		case ready := <-pending:
 			stopJob()
-			pending, progress = nil, nil
+			pending = nil
 			if ready == nil {
 				fail("无法启动 Linux 隧道，请检查内核、网卡和 TUN 权限")
 				continue
 			}
 			active = ready
-			history = active.samples
+			rescan()
 			exited = active.engine.Done
 			emit(active.current)
 		case request := <-commands:
@@ -239,11 +267,20 @@ func serve(parent context.Context, conn net.Conn) {
 				job, stop := context.WithTimeout(ctx, 10*time.Minute)
 				stopJob = stop
 				pending = make(chan *connection, 1)
-				progress = make(chan string, 1)
 				emit(state{State: "connecting", Message: "正在刷新订阅"})
-				go func(results chan<- *connection, updates chan<- string) {
-					results <- prepare(job, request.Sources, rules, history, updates)
-				}(pending, progress)
+				go func(results chan<- *connection) {
+					results <- prepare(job, request.Sources, rules)
+				}(pending)
+			case "initialize", "cancel":
+				if active == nil {
+					continue
+				}
+				if request.Action == "cancel" {
+					stopScan()
+				} else {
+					rescan()
+				}
+				emit(active.current)
 			case "select", "auto":
 				if active == nil {
 					continue

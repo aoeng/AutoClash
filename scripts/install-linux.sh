@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $(uname -s) != Linux || $EUID -ne 0 || $# -ne 4 ]]; then
-  echo 'Usage: sudo bash scripts/install-linux.sh USER BUNDLE MIHOMO SHA256' >&2
+if [[ $(uname -s) != Linux || $EUID -ne 0 || ( $# -ne 1 && $# -ne 4 ) ]]; then
+  echo 'Usage: sudo bash install-linux.sh USER [BUNDLE MIHOMO SHA256]' >&2
   exit 1
+fi
+# The one-argument form is for the complete, verified release archive only.
+helper_digest=
+if [[ $# -eq 1 ]]; then
+  bundle=$(cd "$(dirname "$0")" && pwd)
+  test -s "$bundle/components.sha256"
+  digest=$(awk '$2 == "mihomo" {print $1}' "$bundle/components.sha256")
+  helper_digest=$(awk '$2 == "autoclash-proxy" {print $1}' "$bundle/components.sha256")
+  [[ $helper_digest =~ ^[0-9a-f]{64}$ ]]
+  set -- "$1" "$bundle" "$bundle/mihomo" "$digest"
 fi
 desktop_uid=$(id -u -- "$1")
 helper="$2/autoclash-proxy"
@@ -20,6 +30,9 @@ staging=$(mktemp -d "$directory/.stage-XXXXXXXX")
 trap 'rm -f -- "$staging/mihomo" "$staging/autoclash-proxy"; rmdir -- "$staging"' EXIT
 install -o root -g root -m 0755 "$helper" "$staging/autoclash-proxy"
 install -o root -g root -m 0755 "$engine" "$staging/mihomo"
+if [[ -n "$helper_digest" ]]; then
+  printf '%s  %s\n' "$helper_digest" "$staging/autoclash-proxy" | sha256sum --check --status -
+fi
 printf '%s  %s\n' "$digest" "$staging/mihomo" | sha256sum --check --status -
 
 if systemctl is-active --quiet autoclash.socket || systemctl is-active --quiet autoclash.service; then

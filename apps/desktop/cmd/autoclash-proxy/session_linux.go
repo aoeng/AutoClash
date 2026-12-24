@@ -9,7 +9,6 @@ import (
 	"net"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"autoclash/apps/desktop/internal/core"
@@ -47,12 +46,10 @@ func networkID() string {
 }
 
 type engineProbe struct {
-	client    *core.ControlClient
-	completed atomic.Int64
+	client *core.ControlClient
 }
 
 func (p *engineProbe) Probe(ctx context.Context, node subscription.Node) probe.Outcome {
-	defer p.completed.Add(1)
 	delay, ok, err := p.client.Delay(ctx, "", node.Fingerprint, "https://www.gstatic.com/generate_204", 4500*time.Millisecond)
 	if err != nil || !ok {
 		return probe.Outcome{Err: "https"}
@@ -60,7 +57,7 @@ func (p *engineProbe) Probe(ctx context.Context, node subscription.Node) probe.O
 	return probe.Outcome{Succeeded: true, LatencyMillis: delay}
 }
 
-func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rule, history *probe.History, progress chan<- string) *connection {
+func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rule) *connection {
 	network := networkID()
 	if network == "" {
 		return nil
@@ -87,62 +84,93 @@ func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rul
 			engine.Close()
 		}
 	}()
-	connection := &connection{engine: engine, network: network, current: state{State: "direct"}}
-	samples := probe.NewHistory(20)
-	samples.Restore(history.Snapshot())
-	if len(outbounds) > 0 {
-		tester := &engineProbe{client: engine.Client}
-		measuring, stop := context.WithCancel(ctx)
-		go func() {
-			tick := time.NewTicker(500 * time.Millisecond)
-			defer tick.Stop()
-			for {
-				select {
-				case <-measuring.Done():
-					return
-				case <-tick.C:
-					select {
-					case progress <- fmt.Sprintf("HTTPS 测速 %d / %d", tester.completed.Load(), len(outbounds)):
-					default:
-					}
-				}
-			}
-		}()
-		result, err := session.Run(measuring, groups, session.Params{NetworkID: network, RoundID: round, Concurrency: 16}, samples, tester)
-		stop()
-		if err != nil || network != networkID() {
-			return nil
-		}
-		if result.Found {
-			connection.best = result.Selected
-			connection.current.Node = &connection.best
-			connection.current.State = "running"
-			for _, candidate := range result.Candidates {
-				if candidate.ProbeSucceeded {
-					connection.current.Nodes = append(connection.current.Nodes, candidate)
-				}
-			}
-			slices.SortStableFunc(connection.current.Nodes, func(a, b selection.Candidate) int {
-				if a.RecentSuccessRate != b.RecentSuccessRate {
-					if a.RecentSuccessRate > b.RecentSuccessRate {
-						return -1
-					}
-					return 1
-				}
-				return a.LatencyMillis - b.LatencyMillis
-			})
-		}
-	}
+	c := &connection{engine: engine, network: network, groups: groups, current: state{State: "direct"}}
 	if incomplete {
-		connection.current.Message = "部分来源或节点未能载入"
+		c.current.Message = "部分来源或节点未能载入"
 	}
 	activate, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if engine.Activate(activate, rules, connection.choice()) != nil || ctx.Err() != nil || network != networkID() {
+	if engine.Activate(activate, rules, c.choice()) != nil || ctx.Err() != nil || network != networkID() {
 		return nil
 	}
-	connection.current.Tunnel = true
-	connection.samples = samples
+	c.current.Tunnel = true
 	transfer = true
-	return connection
+	return c
+}
+
+// A scan owns both its result channel and its private history. The service
+// loop is the sole writer of the selector and discards canceled channels.
+type scanEvent struct {
+	first   *selection.Candidate
+	result  session.Outcome
+	samples *probe.History
+	err     error
+}
+
+type linuxScan struct {
+	updates chan scanEvent
+	cancel  context.CancelFunc
+	done    chan struct{}
+}
+
+func startScan(parent context.Context, network string, groups []session.SourceNodes, history *probe.History, tester probe.Prober) *linuxScan {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
+	// At most one early exit and one final result. Teardown never waits on a reader.
+	job := &linuxScan{updates: make(chan scanEvent, 2), cancel: cancel, done: make(chan struct{})}
+	samples := probe.NewHistory(20)
+	samples.Restore(history.Snapshot())
+	round := rand.Text()
+	go func() {
+		defer close(job.done)
+		defer cancel()
+		first := &portable.FirstVerified{Prober: tester, Network: network, Round: round, Ready: func(n selection.Candidate) {
+			job.updates <- scanEvent{first: &n}
+		}}
+		outcome, err := session.Run(ctx, groups, session.Params{NetworkID: network, RoundID: round, Concurrency: 16}, samples, first)
+		job.updates <- scanEvent{result: outcome, samples: samples, err: err}
+	}()
+	return job
+}
+
+func (s *linuxScan) stop() {
+	s.cancel()
+	<-s.done
+}
+
+func (c *connection) applyScan(ctx context.Context, update scanEvent) bool {
+	if ctx.Err() != nil || c.network != networkID() {
+		return false
+	}
+	next := c.current
+	best := c.best
+	if n := update.first; n != nil {
+		if c.current.Node != nil {
+			return true
+		}
+		next.Node = n
+		next.Nodes = []selection.Candidate{*n}
+		next.State = "running"
+		best = *n
+	} else if update.err != nil {
+		c.current.Measuring = false
+		c.current.Message = "测速未完成，保留当前出口"
+		return true
+	} else {
+		next = portable.Selection(c.current, update.result)
+		next.Message = c.current.Message
+		best = update.result.Selected
+	}
+	choice := "DIRECT"
+	if next.Node != nil {
+		choice = next.Node.ID
+	}
+	if choice != c.choice() {
+		change, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if c.engine.Select(change, choice) != nil || c.network != networkID() {
+			return false
+		}
+	}
+	c.current, c.best = next, best
+	return true
 }

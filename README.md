@@ -27,7 +27,13 @@ AutoClash 是一个以 Windows 为主的跨平台代理客户端。你可以让�
 
 关闭窗口后连接可在托盘继续运行。需要断开并结束程序时，右键托盘图标选择「退出 AutoClash」。升级、换机或卸载前请查看[服务与设置迁移说明](docs/15-windows-release.md)。
 
-## 日常使用
+## 在 Android 和 Linux 上开始
+
+在 [Releases](https://github.com/aoeng/AutoClash/releases) 下载已签名的 APK 或 Linux x64 压缩包，核对同名 SHA-256 文件。[Android 安装说明](docs/10-android.md) · [Linux 服务安装与启动](docs/09-linux.md)
+
+两端支持普通代理组、首个可用节点快速接入、后台测速和手选节点。节点页可搜索名称和地区、筛选 100 ms 以内的候选。尚未接入 Windows 的多组分流和跨重启配置恢复。
+
+## Windows 日常使用
 
 | 想做什么 | 从哪里操作 |
 | --- | --- |
@@ -39,7 +45,7 @@ AutoClash 是一个以 Windows 为主的跨平台代理客户端。你可以让�
 
 ## 版本更新
 
-[GitHub Actions](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 构建桌面候选包。[GitHub Releases](https://github.com/aoeng/AutoClash/releases) 提供手动下载。Windows 更新通道仅接收正式版，预览版不会推送到此通道。
+[GitHub Actions](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 构建桌面和 Android 候选包。[GitHub Releases](https://github.com/aoeng/AutoClash/releases) 提供手动下载。Windows 更新通道仅接收正式版，预览版不会推送到此通道。
 
 首次使用旧版或未内置更新通道的版本时，需手动安装一次带通道的安装包。开启自动更新后，客户端在启动时和每隔 24 小时检查更新。通过清单签名、有效期、构建号、大小与 SHA-256 校验后，才会在你明确退出并释放连接时安装。清单签名和 Windows 安装包的发布者签名分别验证。
 
@@ -48,8 +54,9 @@ AutoClash 是一个以 Windows 为主的跨平台代理客户端。你可以让�
 | 平台 | 当前范围 |
 | --- | --- |
 | [Windows 11 x64](docs/07-windows-system-proxy.md) | 主要开发平台，支持 TUN 服务、系统代理、三组分流和托盘。预览版仍需真机安装与网络恢复验收 |
-| [Linux x64](docs/09-linux.md) | 桌面候选包，需自行准备并核验 Mihomo，按文档配置 systemd 与 TUN |
-| [Android](docs/10-android.md) · [macOS / iOS](docs/11-apple.md) | 已接入平台宿主，签名、系统授权和真机验收待完成 |
+| [Linux x64](docs/09-linux.md) | 自 0.4.1+9 起包含 Mihomo 和服务安装脚本，需 systemd、GTK 3 和 TUN |
+| [Android](docs/10-android.md) | Android 7.0 起，通过 VPN 授权使用，签名 APK 供手动试用，真机验收待完成 |
+| [macOS / iOS](docs/11-apple.md) | 已接入平台宿主，签名、系统授权和真机验收待完成 |
 
 ## 开发与构建
 

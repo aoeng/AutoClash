@@ -228,7 +228,15 @@ func (c *connection) refresh() {
 				c.state.Message = fmt.Sprintf("HTTPS 测速 %d / %d", completed, len(fields))
 			}
 		}}
-		result, err := session.Run(ctx, groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6}, history, tester)
+		var prober probe.Prober = tester
+		if runtime.GOOS == "android" || runtime.GOOS == "darwin" {
+			prober = &portable.FirstVerified{Prober: tester, Network: c.networkID, Round: round, Ready: func(n selection.Candidate) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				c.acceptFirst(ctx, n, fields[n.ID])
+			}}
+		}
+		result, err := session.Run(ctx, groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6}, history, prober)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.round != round {
@@ -236,6 +244,18 @@ func (c *connection) refresh() {
 		}
 		c.finishRound(ctx, err, result, history, outbounds, incomplete)
 	})
+}
+
+// Called with c.mu held. Never replace an existing exit during a refresh.
+func (c *connection) acceptFirst(ctx context.Context, n selection.Candidate, fields map[string]any) {
+	if ctx.Err() != nil || n.NetworkID != c.networkID || n.RoundID != c.round || !c.state.Measuring || c.state.Node != nil || !n.ProbeSucceeded || fields == nil {
+		return
+	}
+	if !replaceNodes([]core.Outbound{{Name: n.ID, Fields: fields}}, n.ID) {
+		return
+	}
+	c.state = portable.State{State: "running", Tunnel: true, Measuring: true, Node: &n, Nodes: []selection.Candidate{n}, Version: rand.Text()}
+	c.best = n.ID
 }
 
 // The source list and physical network are immutable for this connection.
@@ -246,39 +266,17 @@ func (c *connection) finishRound(ctx context.Context, err error, result session.
 		c.state.Message = "测速未完成，保留当前出口"
 		return
 	}
-	next := portable.State{State: "direct", Tunnel: true}
+	next := portable.Selection(c.state, result)
 	if incomplete {
 		next.Message = "部分来源或节点未能载入"
 	}
 	best, id := "", "DIRECT"
-	valid := map[string]bool{}
 	if result.Found {
-		best = result.Selected.ID
-		id = best
-		next.State = "running"
-		next.Node = &result.Selected
-		for i := range result.Candidates {
-			node := &result.Candidates[i]
-			if !node.ProbeSucceeded {
-				continue
-			}
-			valid[node.ID] = true
-			next.Nodes = append(next.Nodes, *node)
-			if c.state.Manual && c.state.Node != nil && c.state.Node.ID == node.ID {
-				id = node.ID
-				next.Node = node
-				next.Manual = true
-			}
-		}
-		slices.SortStableFunc(next.Nodes, func(a, b selection.Candidate) int {
-			if a.RecentSuccessRate > b.RecentSuccessRate {
-				return -1
-			}
-			if a.RecentSuccessRate < b.RecentSuccessRate {
-				return 1
-			}
-			return a.LatencyMillis - b.LatencyMillis
-		})
+		best, id = result.Selected.ID, next.Node.ID
+	}
+	valid := make(map[string]bool, len(next.Nodes))
+	for _, n := range next.Nodes {
+		valid[n.ID] = true
 	}
 	outbounds = slices.DeleteFunc(outbounds, func(out core.Outbound) bool { return !valid[out.Name] })
 	if !replaceNodes(outbounds, id) {

@@ -119,10 +119,7 @@ jobs:
           NAME: ${{ needs.version.outputs.name }}
         run: |
           bash scripts/build-linux.sh
-          bundle=apps/client/build/linux/x64/release/bundle
-          cp scripts/install-linux.sh docs/09-linux.md DISCLAIMER.md "$bundle/"
-          tar czf "$NAME-linux-x64.tar.gz" -C "$bundle" .
-          sha256sum "$NAME-linux-x64.tar.gz" > "$NAME-linux-x64.tar.gz.sha256"
+          bash scripts/package-linux.sh "$NAME"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x64
@@ -171,13 +168,17 @@ jobs:
       - run: flutter pub get --enforce-lockfile
         working-directory: apps/client
       - if: matrix.target == 'android'
-        name: Build Android with forwarding engine
+        name: Bind Android forwarding engine
+        run: |
+          mkdir -p apps/client/android/app/libs
+          cd apps/desktop/mobile
+          gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi=24 -tags=with_gvisor -ldflags="-s -w" -o ../../client/android/app/libs/autoclash.aar .
+      - if: matrix.target == 'android'
+        name: Package unsigned Android APK
         env:
           NAME: ${{ needs.version.outputs.name }}
         run: |
           set -euo pipefail
-          mkdir -p apps/client/android/app/libs
-          (cd apps/desktop/mobile && gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi=24 -tags=with_gvisor -ldflags="-s -w" -o ../../client/android/app/libs/autoclash.aar .)
           (cd apps/client && flutter build apk --release --no-pub)
           apk=apps/client/build/app/outputs/flutter-apk/app-release.apk
           test -s "$apk"
