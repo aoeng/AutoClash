@@ -225,9 +225,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final settingsList = find
+        .descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
     for (final label in ['开机启动', '静默启动', '启动时自动连接']) {
       final tile = find.widgetWithText(SwitchListTile, label);
-      await tester.ensureVisible(tile);
+      await tester.scrollUntilVisible(tile, 160, scrollable: settingsList);
+      await tester.pumpAndSettle();
       expect(tester.widget<SwitchListTile>(tile).value, isFalse);
       await tester.tap(tile);
       await tester.pumpAndSettle();
@@ -238,6 +245,8 @@ void main() {
     expect(saves, 2);
     host.failLogin = true;
     final loginTile = find.widgetWithText(SwitchListTile, '开机启动');
+    await tester.scrollUntilVisible(loginTile, -160, scrollable: settingsList);
+    await tester.pumpAndSettle();
     await tester.tap(loginTile);
     await tester.pumpAndSettle();
     expect(find.text('开机启动设置未保存'), findsOneWidget);
