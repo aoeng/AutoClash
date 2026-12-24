@@ -62,7 +62,6 @@ func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rul
 	if network == "" {
 		return nil
 	}
-	round := rand.Text()
 	groups, outbounds, incomplete := portable.LoadSources(ctx, sources, subscription.FetchOptions{})
 	if ctx.Err() != nil || network != networkID() {
 		return nil
