@@ -19,7 +19,7 @@ class _LiveRatesState extends State<LiveRates> {
   void initState() {
     super.initState();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (TickerMode.of(context)) setState(() {});
+      if (TickerMode.valuesOf(context).enabled) setState(() {});
     });
   }
 

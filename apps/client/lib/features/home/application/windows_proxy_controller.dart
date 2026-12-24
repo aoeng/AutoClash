@@ -212,11 +212,12 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   Map<String, DateTime> _temporary = const {};
   Map<String, DateTime> get temporary => _temporary;
   void temporaryRule(String host, {bool remove = false}) {
-    if (_active && _grouped)
+    if (_active && _grouped) {
       _send({
         'action': remove ? 'forget_temporary' : 'temporary',
         'host': host,
       });
+    }
   }
 
   int get connectedSeconds => _rates.value.elapsed + _clock.elapsed.inSeconds;
