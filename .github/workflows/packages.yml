@@ -5,8 +5,8 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      mobile:
-        description: Include Android and unsigned Apple candidates
+      apple:
+        description: Also build unsigned Apple candidates
         type: boolean
         default: false
       draft:
@@ -131,16 +131,11 @@ jobs:
           retention-days: 14
 
   mobile:
-    if: inputs.mobile
-    needs: check
+    needs: version
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: android
-          - os: macos-latest
-            target: apple
+        include: ${{ fromJSON(inputs.apple && '[{"os":"ubuntu-24.04","target":"android"},{"os":"macos-latest","target":"apple"}]' || '[{"os":"ubuntu-24.04","target":"android"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -160,6 +155,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - if: matrix.target == 'android'
+        name: Test Android engine and packet forwarding
+        working-directory: apps/desktop/mobile
+        run: |
+          go test -tags=with_gvisor ./...
+          go vet -tags=with_gvisor ./...
       - name: Install matching mobile tools
         working-directory: apps/desktop/mobile
         run: |
@@ -172,17 +173,22 @@ jobs:
       - if: matrix.target == 'android'
         name: Build Android with forwarding engine
         env:
-          AUTOCLASH_UNSIGNED_APK: '1'
+          NAME: ${{ needs.version.outputs.name }}
         run: |
+          set -euo pipefail
           mkdir -p apps/client/android/app/libs
-          (cd apps/desktop/mobile && gomobile bind -target=android -androidapi=24 -tags=with_gvisor -o ../../client/android/app/libs/autoclash.aar .)
-          cd apps/client
-          flutter build apk --release
-          apk=build/app/outputs/flutter-apk/app-release.apk
+          (cd apps/desktop/mobile && gomobile bind -target=android/arm64,android/arm,android/amd64 -androidapi=24 -tags=with_gvisor -ldflags="-s -w" -o ../../client/android/app/libs/autoclash.aar .)
+          (cd apps/client && flutter build apk --release --no-pub)
+          apk=apps/client/build/app/outputs/flutter-apk/app-release.apk
           test -s "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
-          grep -E '^lib/arm64-v8a/libgojni\.so$' "$RUNNER_TEMP/apk-files"
-          cp "$apk" ../../AutoClash-android-unsigned.apk
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            for so in libgojni libflutter libapp; do
+              grep -Fx "lib/$abi/$so.so" "$RUNNER_TEMP/apk-files"
+            done
+          done
+          cp "$apk" "$NAME-android-unsigned.apk"
+          sha256sum "$NAME-android-unsigned.apk" > "$NAME-android-unsigned.apk.sha256"
       - if: matrix.target == 'apple'
         name: Build unsigned Apple hosts with PacketTunnel
         run: |

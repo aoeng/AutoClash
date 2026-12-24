@@ -35,10 +35,9 @@ android {
 
     buildTypes {
         release {
-            // CI produces an unsigned candidate for the offline signing step.
-            if (System.getenv("AUTOCLASH_UNSIGNED_APK") != "1") {
-                signingConfig = signingConfigs.getByName("debug")
-            }
+            // Release artifacts are signed offline, never with a developer debug key.
+            signingConfig = null
+            proguardFiles("proguard-rules.pro")
         }
     }
 }
