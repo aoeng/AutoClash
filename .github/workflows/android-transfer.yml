@@ -63,12 +63,15 @@ jobs:
           asset=$(gh api "$repo/releases/$DRAFT" | jq -er --arg file "$FILE.apk.blocks.zip" '.assets[] | select(.name==$file and .state=="uploaded" and .size<33554432) | .id')
           gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$asset" > blocks.zip
           python3 -I -B ../scripts/apk-transfer.py restore "$FILE-unsigned.apk" "$FILE.apk" blocks.zip --sha256 "$DIGEST"
-          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          "$tools" verify --verbose --print-certs "$FILE.apk" > verification.txt
+          echo "$DIGEST  $FILE.apk" | sha256sum --check -
+          tools="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [[ ! -x "$tools" ]]; then tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1); fi
+          "$tools" verify --verbose --print-certs "$FILE.apk" | tee verification.txt
           grep -E '^Verified using v2 scheme .*: true$' verification.txt
           grep -E '^Verified using v3 scheme .*: true$' verification.txt
-          grep -Fx 'Signer #1 certificate SHA-256 digest: d7ebe8b566f06d7e6b60d87b2d1e21438e0ed4e38099d22ff66397f1292cfb14' verification.txt
-          echo "$DIGEST  $FILE.apk" | sha256sum --check -
+          # SDK releases vary in capitalization and how certificate chains are numbered.
+          grep -Ei 'certificate.*sha-?256' verification.txt | tr -d ' :\r' |
+            grep -Ei 'd7ebe8b566f06d7e6b60d87b2d1e21438e0ed4e38099d22ff66397f1292cfb14$'
       - name: Upload to draft only
         working-directory: transfer
         env:
