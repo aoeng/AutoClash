@@ -31,7 +31,8 @@ Source: "{#Release}\autoclash.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Release}\autoclash-proxy.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Release}\flutter_windows.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Release}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#Release}\native_assets.json"; DestDir: "{app}"; Flags: ignoreversion
+; Flutter may omit the top-level native asset manifest in clean builds.
+Source: "{#Release}\native_assets.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Release}\source-catalog.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Release}\install-tun-service.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Release}\mihomo.exe"; DestDir: "{app}"; Flags: ignoreversion
