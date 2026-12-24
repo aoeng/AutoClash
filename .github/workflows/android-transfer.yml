@@ -1,0 +1,81 @@
+name: Transfer locally signed Android APK
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful main package run with android-unsigned
+        required: true
+        type: string
+      draft_id:
+        description: Android and Linux draft release ID
+        required: true
+        type: string
+      sha256:
+        description: SHA-256 of the complete locally signed APK
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  transfer:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aoeng/AutoClash'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release-draft
+    env:
+      RUN: ${{ inputs.run_id }}
+      DRAFT: ${{ inputs.draft_id }}
+      DIGEST: ${{ inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate source and draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ && "$DRAFT" =~ ^[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          sha=$(gh api "$repo/actions/runs/$RUN" --jq 'select(.event=="push" and .head_branch=="main" and .path==".github/workflows/packages.yml" and .conclusion=="success") | .head_sha')
+          tag=$(gh api "$repo/releases/$DRAFT" --jq 'select(.draft and .prerelease) | .tag_name')
+          [[ "$tag" =~ ^android-linux-v([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)$ ]]
+          file="AutoClash-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-android"
+          test -n "$sha"
+          test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: android-unsigned
+          path: transfer
+      - name: Restore and verify exact signed bytes
+        working-directory: transfer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          asset=$(gh api "$repo/releases/$DRAFT" | jq -er --arg file "$FILE.apk.blocks.zip" '.assets[] | select(.name==$file and .state=="uploaded" and .size<33554432) | .id')
+          gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$asset" > blocks.zip
+          python3 -I -B ../scripts/apk-transfer.py restore "$FILE-unsigned.apk" "$FILE.apk" blocks.zip --sha256 "$DIGEST"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --verbose --print-certs "$FILE.apk" > verification.txt
+          grep -E '^Verified using v2 scheme .*: true$' verification.txt
+          grep -E '^Verified using v3 scheme .*: true$' verification.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: d7ebe8b566f06d7e6b60d87b2d1e21438e0ed4e38099d22ff66397f1292cfb14' verification.txt
+          echo "$DIGEST  $FILE.apk" | sha256sum --check -
+      - name: Upload to draft only
+        working-directory: transfer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT" --jq '.draft and .prerelease')" = true
+          curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/vnd.android.package-archive' \
+            --data-binary "@$FILE.apk" "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$DRAFT/assets?name=$FILE.apk" |
+            jq -e --arg digest "sha256:$DIGEST" '.state=="uploaded" and .digest==$digest'
