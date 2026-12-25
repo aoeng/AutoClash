@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -123,6 +124,7 @@ func TestHostedMacNetworking(t *testing.T) {
 				if !strings.HasPrefix(routeInterface(t, address), "utun") {
 					t.Fatal("HTTPS destination bypassed utun")
 				}
+				checkUplink(t, originalRoute, address)
 				httpsCheck(t, address)
 			} else {
 				proxyCheck(t, a.port)
@@ -168,6 +170,36 @@ func routeInterface(t *testing.T, address string) string {
 	return ""
 }
 
+func checkUplink(t *testing.T, iface, address string) {
+	t.Helper()
+	nic, err := net.InterfaceByName(iface)
+	if err != nil {
+		t.Fatal("physical interface missing")
+	}
+	scope, err := exec.Command("/sbin/route", "-n", "get", "-inet", "-ifscope", iface, address).Output()
+	t.Logf("scoped route matches uplink: %t", err == nil && strings.Contains(string(scope), "interface: "+iface+"\n"))
+	d := net.Dialer{Timeout: 4 * time.Second}
+	d.Control = func(_, _ string, c syscall.RawConn) error {
+		var protected bool
+		if e := c.Control(func(fd uintptr) {
+			protected = physical(nic.Index).Protect(int64(fd))
+		}); e != nil {
+			return e
+		}
+		if !protected {
+			return errNetwork
+		}
+		return nil
+	}
+	c, err := d.Dial("tcp4", net.JoinHostPort(address, "443"))
+	if err != nil {
+		t.Errorf("physical connection failed: %v", err)
+		return
+	}
+	defer c.Close()
+	t.Logf("bound TCP socket uses a physical address: %t", c.LocalAddr().(*net.TCPAddr).IP.String() != "172.19.0.1")
+}
+
 func httpsCheck(t *testing.T, address string) {
 	t.Helper()
 	client := http.Client{
@@ -182,7 +214,7 @@ func httpsCheck(t *testing.T, address string) {
 	}
 	resp, err := client.Head("https://github.com/")
 	if err != nil {
-		t.Fatal("GitHub HTTPS failed")
+		t.Fatalf("GitHub HTTPS failed: %v", err)
 	}
 	defer resp.Body.Close()
 	if resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.StatusCode >= 400 {

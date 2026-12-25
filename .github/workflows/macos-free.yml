@@ -2,7 +2,7 @@ name: Mac desktop
 on:
   workflow_dispatch:
   push:
-    branches: [ci/macos-free]
+    branches: [ci/macos-free, ci/macos-network]
 
 permissions:
   contents: read
@@ -50,6 +50,7 @@ jobs:
           go vet ../internal/portable
 
   interface:
+    if: github.ref != 'refs/heads/ci/macos-network'
     name: Mac desktop interaction
     runs-on: macos-26-intel
     timeout-minutes: 35
@@ -70,6 +71,7 @@ jobs:
           flutter test -r expanded test/app/macos_client_test.dart test/features/home/native_vpn_controller_test.dart
 
   universal:
+    if: github.ref != 'refs/heads/ci/macos-network'
     name: Standalone macOS universal
     runs-on: macos-26-intel
     timeout-minutes: 70
