@@ -296,9 +296,12 @@ jobs:
           bash apps/client/ios/AppleVPN/build-engine.sh
           cd apps/client
           flutter build ios --release --no-codesign
-          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release -derivedDataPath "$RUNNER_TEMP/mac" CODE_SIGNING_ALLOWED=NO build
+          flutter build macos --release --config-only
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac" \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" build
           test -d build/ios/iphoneos/Runner.app/PlugIns/PacketTunnel.appex
-          test -d "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app/Contents/PlugIns/PacketTunnel.appex"
+          (cd ../.. && bash scripts/verify-macos.sh "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app")
           ditto -c -k --keepParent build/ios/iphoneos/Runner.app ../../AutoClash-ios-unsigned.zip
           ditto -c -k --keepParent "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app" ../../AutoClash-macos-unsigned.zip
       - if: matrix.target == 'apple'

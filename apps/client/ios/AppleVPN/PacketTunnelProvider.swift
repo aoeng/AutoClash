@@ -9,7 +9,7 @@ protocol PacketEngine: AnyObject {
              failed: @escaping () -> Void) throws -> NEPacketTunnelNetworkSettings
   func receive(_ packets: [NEPacket], consumed: @escaping () -> Void)
   func command(_ data: Data) throws -> Data
-  func networkChanged(_ path: NWPath)
+  func networkChanged(_ path: Network.NWPath)
   func setSleeping(_ value: Bool)
   func stop()
 }

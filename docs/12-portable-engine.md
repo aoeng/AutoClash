@@ -15,9 +15,9 @@ Flutter 正式入口只读取平台返回的状态。Linux 通过同目录助手
 | 关闭 | 停用或助手退出后释放会话 | 系统撤销、通知停止或界面关闭后由宿主释放隧道 |
 | 网络改变 | 服务检测网络身份变化并停止原会话 | 宿主重建引擎，新会话使用独立的网络标识、测速历史和轮次 |
 
-Android、macOS 和 Linux 首次选点时，首个通过 HTTPS 验证的节点可先用于匹配的规则，后台完成本轮测速后再择优。若本轮手选仍有效，保留用户选择。macOS 尚未做原生构建和真机验收。
+Android、macOS 和 Linux 首次选点时，首个通过 HTTPS 验证的节点可先用于匹配的规则，后台完成本轮测速后再择优。若本轮手选仍有效，保留用户选择。macOS 的原生测试和双架构构建见 [Mac 验证说明](11-apple.md)。
 
-这些平台尚未接入 Windows 的游戏和下载能力选点、异常域名归集、跨重启加密快照及空闲同步。订阅与规则编辑只在当前应用会话内保存。重新打开界面时可以查询移动端或 Apple 宿主仍在运行的连接，无法据此还原旧会话的订阅地址。操作入口见 [Flutter 控制器](../apps/client/lib/features/home/application/native_vpn_controller.dart) 和[平台通信](../apps/client/lib/features/home/application/native_vpn_transport.dart)。
+这些平台尚未接入 Windows 的游戏和下载能力选点、异常域名归集、跨重启测速快照及空闲同步。macOS 使用钥匙串恢复用户订阅与规则，其他平台的编辑只在当前应用会话内保存。重新打开界面时可以查询移动端或 Apple 宿主仍在运行的连接。操作入口见 [Flutter 控制器](../apps/client/lib/features/home/application/native_vpn_controller.dart) 和[平台通信](../apps/client/lib/features/home/application/native_vpn_transport.dart)。
 
 ## 来源和数据边界
 
@@ -56,7 +56,7 @@ flutter test
 | Linux 助手 | AMD64 交叉编译通过。Ubuntu 子系统缺少服务时，实际助手返回 `failed` 和 `tunnel=false` |
 | Ubuntu 24.04 子系统 | 7 项测试通过。IPv4 和 IPv6 分别承载 DNS A 查询，验证收到合成 IPv4 地址。未测试公网 IPv6 和 AAAA 解析 |
 | Android | ARM64 Go 包交叉编译通过。gobind 生成 Java 方法签名，已与 Kotlin 调用核对 |
-| Apple | gobind 生成 Objective-C 声明，已与 Swift 调用核对。只检查了 ARM64 Go 依赖解析 |
+| Apple | macOS 独立流程覆盖原生 Go、Swift 适配、Flutter 控制器和通用包。iOS 未在此流程构建 |
 
 代码入口见 [Go 控制和测速轮次](../apps/desktop/mobile/mobile.go)、[Mihomo 适配器](../apps/desktop/mobile/engine.go) 和[物理网络保护](../apps/desktop/mobile/socket.go)。
 
@@ -64,4 +64,4 @@ flutter test
 
 各宿主应单独记录系统版本、构建产物、授权结果、实际出口和停用前后路由。先使用无订阅配置核对默认直连和 DNS，再使用受控订阅测试规则内外出口、全部测速失败、手动选点、停用来源和取消的迟到回调。切换网络、休眠恢复、撤销授权和退出后核查隧道与套接字清理。
 
-Android 还需真机授权、安装升级和切网验收。Apple 还需 macOS 上的 XCFramework、Xcode、共享容器和签名授权。Linux 桌面仍需 systemd、实际 TUN、DNS 与防火墙检查。跨平台发布前还需核对嵌入引擎时的许可证义务与分发要求。
+Android 还需真机授权、安装升级和切网验收。Apple 还需共享容器、签名授权和实际系统隧道验收。Linux 桌面仍需 systemd、实际 TUN、DNS 与防火墙检查。跨平台发布前还需核对嵌入引擎时的许可证义务与分发要求。

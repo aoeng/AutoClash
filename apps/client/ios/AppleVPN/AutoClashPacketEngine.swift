@@ -19,7 +19,7 @@ final class AutoClashPacketEngine: PacketEngine {
   private var failed: (() -> Void)?
   private var request: [String: Any] = [:]
   private var home = ""
-  private var path: NWPath?
+  private var path: Network.NWPath?
   private var sleeping = false
   private var needsRestart = false
   private var pendingRestart: DispatchWorkItem?
@@ -167,7 +167,7 @@ final class AutoClashPacketEngine: PacketEngine {
     return Data(response.utf8)
   }
 
-  func networkChanged(_ path: NWPath) {
+  func networkChanged(_ path: Network.NWPath) {
     defer { self.path = path }
     guard let previous = self.path, previous != path else { return }
     needsRestart = true

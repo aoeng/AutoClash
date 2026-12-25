@@ -40,7 +40,7 @@ jobs:
 
   interface:
     name: Mac interface and settings
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +82,17 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter build macos --release --config-only
           xcodebuild -version
+      - name: Identify the Go and Xcode toolchains
+        id: tools
+        run: |
+          echo "version=$(go env GOVERSION)-$(xcodebuild -version | tail -1 | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          echo "cache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - name: Restore macOS Go compilation cache
+        uses: actions/cache/restore@v4
+        id: go-cache
+        with:
+          path: ${{ steps.tools.outputs.cache }}
+          key: macos-bind-${{ runner.arch }}-${{ steps.tools.outputs.version }}-${{ hashFiles('apps/desktop/**/go.sum', 'apps/client/ios/AppleVPN/build-engine.sh') }}
       - name: Bind both macOS architectures
         id: bind
         run: |
@@ -91,6 +102,12 @@ jobs:
           go install "golang.org/x/mobile/cmd/gobind@$version"
           export PATH="$(go env GOPATH)/bin:$PATH"
           bash apps/client/ios/AppleVPN/build-engine.sh macos
+      - name: Save macOS Go compilation cache
+        if: steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.tools.outputs.cache }}
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
       - name: Exercise Swift packet delivery and engine restart
         run: |
           set -euo pipefail
