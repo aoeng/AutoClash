@@ -136,7 +136,16 @@ static BOOL openTunnel(void) {
 static BOOL activateTunnel(void) {
   // Interface-scoped routes disappear with the last descriptor. Never delete
   // or replace the physical default route or a pre-existing split route.
-  for (NSString *prefix in @[@"0.0.0.0/1", @"128.0.0.0/1", @"::/1", @"8000::/1"]) {
+  // A zero destination (/1) shadows Darwin's scoped default lookup, even
+  // for sockets using IP_BOUND_IF. Cover unicast with non-zero prefixes so
+  // the physical route remains usable for Mihomo's own outbound connections.
+  NSArray *prefixes = @[
+    @"1.0.0.0/8", @"2.0.0.0/7", @"4.0.0.0/6", @"8.0.0.0/5",
+    @"16.0.0.0/4", @"32.0.0.0/3", @"64.0.0.0/2", @"128.0.0.0/1",
+    @"64:ff9b::/96", @"100::/8", @"200::/7", @"400::/6", @"800::/5",
+    @"1000::/4", @"2000::/3", @"4000::/2", @"8000::/1"
+  ];
+  for (NSString *prefix in prefixes) {
     NSString *family = [prefix containsString:@":"] ? @"-inet6" : @"-inet";
     if (!tool(@"/sbin/route", @[@"-n",@"add",family,@"-net",prefix,@"-interface",device], nil)) return NO;
   }
