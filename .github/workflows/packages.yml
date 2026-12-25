@@ -61,6 +61,13 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+      - name: Check Go integration test formatting
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $files = @(git ls-files 'cmd/autoclash-proxy/*windows_test.go' 'internal/subscription/fetch_test.go')
+          $unformatted = @(gofmt -l $files)
+          if ($LASTEXITCODE -or $unformatted) { throw "Check gofmt: $unformatted" }
       - run: go test ./...
         working-directory: apps/desktop
       - run: go vet ./...
@@ -96,6 +103,79 @@ jobs:
             artifacts/windows/installer/*.sha256
           if-no-files-found: error
           retention-days: 14
+
+  integration:
+    name: Isolated Windows integration
+    needs: check
+    if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+          cache: false
+      - name: Test installed client and network recovery
+        shell: pwsh
+        env:
+          AUTOCLASH_RUNNER: ${{ runner.environment }}
+        run: ./scripts/ci-windows-integration.ps1
+      - name: Save isolated measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-integration
+          path: ${{ runner.temp }}/integration/windows.*
+          if-no-files-found: error
+          retention-days: 7
+
+  ui:
+    name: Flutter interaction captures
+    needs: version
+    if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - name: Capture synthetic desktop and narrow-screen flows
+        working-directory: apps/client
+        env:
+          AUTOCLASH_UI_REPORT: ${{ runner.temp }}/screenshots
+          AUTOCLASH_CJK_FONT: ${{ runner.temp }}/NotoSansSC.ttf
+        run: |
+          set -euo pipefail
+          mkdir -p "$AUTOCLASH_UI_REPORT"
+          # Test-only Noto Sans SC (OFL). Check the upstream Git blob before loading.
+          curl -fsSL --retry 3 --max-time 90 -o "$AUTOCLASH_CJK_FONT" \
+            'https://raw.githubusercontent.com/google/fonts/2894aab31764f10f29c421bdfd2340d3b382d384/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'
+          test "$(git hash-object "$AUTOCLASH_CJK_FONT")" = fb0637bafbcd804fe32152370a1225990745b4bc
+          flutter pub get --enforce-lockfile
+          flutter test -r expanded test/features/home/windows_proxy_controller_test.dart
+          test "$(find "$AUTOCLASH_UI_REPORT" -name '*.png' | wc -l)" -eq 6
+      - name: Save widget screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-ui-screenshots
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 7
 
   linux:
     name: Linux x64

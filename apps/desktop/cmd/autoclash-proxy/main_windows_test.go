@@ -69,6 +69,7 @@ func TestWindowsSystemProxySmoke(t *testing.T) {
 		return next
 	}
 	waitFor("stopped")
+	started := time.Now()
 	commands <- command{Action: "start"}
 	waitFor("connecting")
 	active := waitFor("direct")
@@ -93,6 +94,7 @@ func TestWindowsSystemProxySmoke(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("HTTPS returned %d", response.StatusCode)
 	}
+	t.Logf("metric proxy_to_local_https_ms %d", time.Since(started).Milliseconds())
 	_, _ = client.Get("http://autoclash-no-such-host.invalid/")
 	failedRequest := waitFor("direct")
 	if len(failedRequest.Failures) != 1 || failedRequest.Failures[0].Host != "autoclash-no-such-host.invalid" {
@@ -162,7 +164,15 @@ func TestMihomoRoutingSmoke(t *testing.T) {
 					return
 				}
 				_ = tunneled.Body.Close()
+				if tunneled.URL.Path == "/health" {
+					_, _ = io.WriteString(connection, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+					return
+				}
 				_, _ = fmt.Fprintf(connection, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+				return
+			}
+			if request.URL.Path == "/health" {
+				w.WriteHeader(http.StatusNoContent)
 				return
 			}
 			_, _ = io.WriteString(w, body)
@@ -184,7 +194,7 @@ func TestMihomoRoutingSmoke(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	engine, err := core.Launch(ctx, binary, t.TempDir(), core.Config{
+	config := core.Config{
 		SelectorName: groupName,
 		Grouped:      true,
 		Outbounds:    []core.Outbound{outbound("first", first), outbound("second", second)},
@@ -193,7 +203,8 @@ func TestMihomoRoutingSmoke(t *testing.T) {
 			{Domain: "cdn.example.test", Kind: routing.KindExact, Group: routing.GroupDownload},
 			rule,
 		},
-	})
+	}
+	engine, err := core.Launch(ctx, binary, t.TempDir(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,6 +249,48 @@ func TestMihomoRoutingSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("http://proxy.example.test/", "second")
+	// Distinct loopback responders prove that the three rule groups do not
+	// silently share a selector, including after the primary stops accepting.
+	game, download := upstream("game"), upstream("download")
+	defer game.Close()
+	defer download.Close()
+	members := map[routing.Group][]string{
+		routing.GroupProxy:    {"first", "second"},
+		routing.GroupGame:     {"game"},
+		routing.GroupDownload: {"download"},
+	}
+	outbounds := append(config.Outbounds, outbound("game", game), outbound("download", download))
+	if err := engine.ApplyGrouped(ctx, config.Rules, outbounds, members); err != nil {
+		t.Fatal(err)
+	}
+	for group, names := range members {
+		if err := engine.Client.SelectProxy(ctx, core.SelectorName(group, groupName), names[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("http://game.example.test/", "game")
+	check("http://cdn.example.test/", "download")
+	check("http://proxy.example.test/", "first")
+	healthy := func(ctx context.Context, id string) bool {
+		_, ok, err := engine.Client.Delay(ctx, groupName, id, "http://health.example.test/health", 1500*time.Millisecond)
+		return err == nil && ok
+	}
+	if !healthy(ctx, "first") {
+		t.Fatal("primary did not pass the initial delay check")
+	}
+	first.Close()
+	started := time.Now()
+	review := verifyPool(ctx, checkResult{primary: "first"}, nodePool{primary: "first", hot: []string{"second"}}, healthy)
+	if review.healthy || review.replacement != "second" {
+		t.Fatal("confirmed outage did not yield a working standby")
+	}
+	if err := engine.Client.SelectProxy(ctx, groupName, review.replacement); err != nil {
+		t.Fatal(err)
+	}
+	check("http://proxy.example.test/", "second")
+	t.Logf("metric verify_and_switch_ms %d", time.Since(started).Milliseconds())
+	check("http://game.example.test/", "game")
+	check("http://cdn.example.test/", "download")
 	if err := engine.ApplyRules(ctx, nil); err != nil {
 		t.Fatal(err)
 	}

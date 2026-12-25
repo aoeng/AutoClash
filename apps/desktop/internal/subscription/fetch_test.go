@@ -32,6 +32,37 @@ func TestFetchDownloadsAndParsesSubscription(t *testing.T) {
 	}
 }
 
+func TestControlledHTTPSRefresh(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/unavailable" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("ETag", `"sample"`)
+		if r.Header.Get("If-None-Match") == `"sample"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = w.Write([]byte("proxies:\n" +
+			"  - &node {name: fixture, type: trojan, server: test.example.org, port: 443, password: sample}\n" +
+			"  - *node\n" +
+			"rules: [MATCH,DIRECT]\n"))
+	}))
+	defer server.Close()
+	opts := FetchOptions{Transport: server.Client().Transport, LookupHost: publicLookup}
+	nodes, initial, same, err := RefreshRuntime(t.Context(), server.URL, opts, Validators{})
+	if err != nil || same || len(nodes) != 1 || initial.ETag == "" {
+		t.Fatal("controlled HTTPS import did not produce one deduplicated node and a validator")
+	}
+	if _, _, _, err := RefreshRuntime(t.Context(), server.URL+"/unavailable", opts, initial); err == nil {
+		t.Fatal("HTTP 503 was accepted")
+	}
+	nodes, _, same, err = RefreshRuntime(t.Context(), server.URL, opts, initial)
+	if err != nil || !same || len(nodes) != 0 {
+		t.Fatal("recovered subscription did not reuse the existing snapshot")
+	}
+}
+
 func TestRefreshRuntimeSkipsUnchangedBodyOnSameResourceOnly(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("proxies: []\n"))

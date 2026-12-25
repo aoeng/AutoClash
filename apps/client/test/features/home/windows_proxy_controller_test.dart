@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:autoclash/app/app_theme.dart';
 import 'package:autoclash/features/home/application/windows_host.dart';
@@ -13,6 +15,8 @@ import 'package:autoclash/features/rules/application/rules_controller.dart';
 import 'package:autoclash/features/settings/presentation/settings_page.dart';
 import 'package:autoclash/features/subscriptions/application/subscriptions_controller.dart';
 import 'package:autoclash/features/subscriptions/presentation/subscriptions_page.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -159,6 +163,37 @@ void main() {
 
   testWidgets('桌面和窄屏复用主导航，未启用订阅时可从节点页直接管理订阅', (tester) async {
     setup();
+    final output = Platform.environment['AUTOCLASH_UI_REPORT'];
+    final boundary = GlobalKey();
+    if (output != null) {
+      await tester.runAsync(() async {
+        for (final font in ['Segoe UI', 'MaterialIcons']) {
+          final path = font == 'Segoe UI'
+              ? Platform.environment['AUTOCLASH_CJK_FONT']!
+              : '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
+                    'material_fonts/MaterialIcons-Regular.otf';
+          final bytes = await File(path).readAsBytes();
+          await (FontLoader(font)
+                ..addFont(Future.value(bytes.buffer.asByteData())))
+              .load();
+        }
+      });
+    }
+    Future<void> capture(String name) async {
+      if (output == null) return;
+      await tester.pumpAndSettle();
+      final view = boundary.currentContext!.findRenderObject()
+          as RenderRepaintBoundary;
+      await tester.runAsync(() async {
+        final image = await view.toImage();
+        try {
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          await File('$output/$name.png').writeAsBytes(png!.buffer.asUint8List());
+        } finally {
+          image.dispose();
+        }
+      });
+    }
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1120, 740);
     addTearDown(tester.view.resetPhysicalSize);
@@ -166,17 +201,20 @@ void main() {
     var theme = ThemeMode.dark;
     await tester.pumpWidget(
       StatefulBuilder(
-        builder: (context, update) => MaterialApp(
-          theme: buildLightTheme(),
-          darkTheme: buildDarkTheme(),
-          themeMode: theme,
-          home: HomePage(
-            controller: controller,
-            windowsProxy: controller,
-            subscriptions: subscriptions,
-            rules: rules,
+        builder: (context, update) => RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            darkTheme: buildDarkTheme(),
             themeMode: theme,
-            onThemeModeChanged: (value) => update(() => theme = value),
+            home: HomePage(
+              controller: controller,
+              windowsProxy: controller,
+              subscriptions: subscriptions,
+              rules: rules,
+              themeMode: theme,
+              onThemeModeChanged: (value) => update(() => theme = value),
+            ),
           ),
         ),
       ),
@@ -184,24 +222,30 @@ void main() {
     expect(find.text('网络异常'), findsNothing);
     expect(find.textContaining('点击开关'), findsNothing);
     expect(tester.getCenter(find.text('订阅')).dy, lessThan(72));
+    await capture('01-home-dark');
     await tester.tap(find.byTooltip('切换明暗主题'));
     await tester.pumpAndSettle();
     expect(theme, ThemeMode.light);
+    await capture('02-home-light');
     await tester.tap(find.text('节点'));
     await tester.pumpAndSettle();
+    await capture('03-nodes');
     await tester.tap(find.text('管理订阅'));
     await tester.pumpAndSettle();
     expect(find.byType(SubscriptionsPage), findsOneWidget);
+    await capture('04-subscriptions');
     tester.view.physicalSize = const Size(320, 680);
     await tester.pumpAndSettle();
     expect(tester.getCenter(find.text('规则')).dy, greaterThan(600));
     await tester.tap(find.text('规则'));
     await tester.pumpAndSettle();
     expect(find.text('命中预览'), findsOneWidget);
+    await capture('05-rules-narrow');
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('Windows TUN 服务'), findsOneWidget);
     expect(find.text('升级'), findsOneWidget);
+    await capture('06-settings-narrow');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(CurrentNodeCard), findsOneWidget);

@@ -100,6 +100,7 @@ func TestFirstScanDropsUnfinishedProbes(t *testing.T) {
 		t.Fatal("waited for a stalled node")
 	} else {
 		t.Logf("first pass completed in %s", elapsed)
+		t.Logf("metric synthetic_first_scan_ms %d", elapsed.Milliseconds())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

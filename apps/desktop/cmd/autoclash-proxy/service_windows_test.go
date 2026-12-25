@@ -59,12 +59,14 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		}
 	}
 	read("stopped")
+	started := time.Now()
 	send("start")
 	read("connecting")
 	if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
 		t.Fatal("Windows must route traffic through the grouped TUN interface")
 	}
 	t.Log("Windows selected AutoClash TUN with a compound application rule loaded")
+	t.Logf("metric tun_ready_ms %d", time.Since(started).Milliseconds())
 	resolver := net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {

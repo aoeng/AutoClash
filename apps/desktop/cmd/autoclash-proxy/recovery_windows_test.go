@@ -44,11 +44,13 @@ func TestRecoveryBridge(t *testing.T) {
 		t.Fatal("snapshot file must contain ciphertext")
 	}
 	reopened := &recoveryBridge{file: file}
+	started := time.Now()
 	_, restored = reopened.begin(sources, network)
 	if restored == nil {
 		t.Fatal("new helper instance failed to load same-user snapshot")
 	}
 	groups, outbounds, _ := recoverNodes(context.Background(), restored, sources, network, now)
+	t.Logf("metric dpapi_restore_us %d", time.Since(started).Microseconds())
 	if len(groups) != 1 || len(groups[0].Nodes) != 1 || len(outbounds) != 1 {
 		t.Fatal("service did not restore a valid outbound")
 	}
