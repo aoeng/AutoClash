@@ -115,10 +115,12 @@ try {
             if ((Get-ProxySnapshot) -ne $before) { throw 'Unexpected system proxy on first launch' }
             # Explorer may be absent on a hosted runner. Only record a tray
             # sample if the same process actually hides and remains alive.
+            $metrics.tray_sample_available = 0
             if ($app.CloseMainWindow()) {
                 Start-Sleep -Seconds 6
                 $app.Refresh()
                 if (!$app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero) {
+                    $metrics.tray_sample_available = 1
                     $metrics.tray_working_set_mib = [math]::Round($app.WorkingSet64 / 1MB, 1)
                     $metrics.tray_private_mib = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
                 }
@@ -270,6 +272,7 @@ try {
         foreach ($key in $metrics.Keys) { "| $key | $($metrics[$key]) |" }
         ''
         'Synthetic inputs. Idle CPU is normalized to the runner over 10 seconds. No public proxy services.'
+        'A zero tray_sample_available means no tray sample. It does not represent zero memory.'
     )
     $rows | Set-Content "$report/windows.md" -Encoding utf8
     $rows | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8

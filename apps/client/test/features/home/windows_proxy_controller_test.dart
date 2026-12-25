@@ -241,6 +241,15 @@ void main() {
     tester.view.physicalSize = const Size(320, 680);
     await tester.pumpAndSettle();
     expect(tester.getCenter(find.text('规则')).dy, greaterThan(600));
+    await capture('09-subscriptions-narrow');
+    await tester.tap(find.text('首页'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CurrentNodeCard), findsOneWidget);
+    await capture('07-home-narrow');
+    await tester.tap(find.text('节点'));
+    await tester.pumpAndSettle();
+    expect(find.text('管理订阅'), findsOneWidget);
+    await capture('08-nodes-narrow');
     await tester.tap(find.text('规则'));
     await tester.pumpAndSettle();
     expect(find.text('命中预览'), findsOneWidget);
@@ -249,6 +258,14 @@ void main() {
       lessThan(tester.getCenter(find.text('域名或 IP')).dy),
     );
     await capture('05-rules-narrow');
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('命中预览'), findsOneWidget);
+    expect(find.byTooltip('管理规则'), findsOneWidget);
+    await capture('10-rules-large-text');
+    tester.platformDispatcher.clearTextScaleFactorTestValue();
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('Windows TUN 服务'), findsOneWidget);

@@ -169,7 +169,7 @@ jobs:
           test "$(git hash-object "$AUTOCLASH_CJK_FONT")" = fb0637bafbcd804fe32152370a1225990745b4bc
           flutter pub get --enforce-lockfile
           flutter test -r expanded test/features/home/windows_proxy_controller_test.dart
-          test "$(find "$AUTOCLASH_UI_REPORT" -name '*.png' | wc -l)" -eq 6
+          test "$(find "$AUTOCLASH_UI_REPORT" -name '*.png' | wc -l)" -eq 10
       - name: Save widget screenshots
         if: always()
         uses: actions/upload-artifact@v4

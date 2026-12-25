@@ -9,12 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"autoclash/apps/desktop/internal/catalog"
 	"autoclash/apps/desktop/internal/core"
 	"autoclash/apps/desktop/internal/routing"
+
+	"golang.org/x/sys/windows"
 )
 
 // This opt-in test enables the installed service and changes Windows routes.
@@ -90,7 +94,7 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		t.Fatal("Windows must route traffic through the grouped TUN interface")
 	}
 	t.Log("Windows selected AutoClash TUN with a compound application rule loaded")
-	t.Logf("metric tun_ready_ms %d", time.Since(started).Milliseconds())
+	recordTunnelTiming(t, "tun_ready", started)
 	resolver := net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -127,18 +131,20 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		// a service failure. Keep using this decoder for the final stop.
 		soakTunnel(t, ctx, &resolver, frames, soak)
 	}
+	stopping := time.Now()
 	send("stop")
 	if snapshot := read("stopped"); snapshot.Tunnel || core.TunnelReady() {
 		t.Fatal("Windows still prefers the TUN after stop")
 	}
 	t.Log("TUN stopped and system routes released")
+	t.Logf("metric tun_stop_ms %d", time.Since(stopping).Milliseconds())
 	started = time.Now()
 	send("start")
 	read("connecting")
 	if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
 		t.Fatal("warm reconnect did not activate TUN")
 	}
-	t.Logf("metric tun_reconnect_ms %d", time.Since(started).Milliseconds())
+	recordTunnelTiming(t, "tun_reconnect", started)
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -152,6 +158,47 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		}
 	}
 	t.Log("client disconnect released the TUN routes")
+}
+
+// Take one snapshot after the timed section. On hosted VMs, process creation
+// separates service preparation from engine startup and route activation.
+// Never infer a duration if Windows denies access or the wall clock moved.
+func recordTunnelTiming(t *testing.T, label string, start time.Time) {
+	t.Helper()
+	ready := time.Now()
+	t.Logf("metric %s_ms %d", label, ready.Sub(start).Milliseconds())
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		return
+	}
+	parent, err := runningServicePID()
+	if err != nil {
+		return
+	}
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(snapshot)
+	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err := windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if entry.ParentProcessID != parent || !strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), "mihomo.exe") {
+			continue
+		}
+		process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
+		if err != nil {
+			continue
+		}
+		var created, exit, kernel, user windows.Filetime
+		err = windows.GetProcessTimes(process, &created, &exit, &kernel, &user)
+		windows.CloseHandle(process)
+		launched := time.Unix(0, created.Nanoseconds())
+		if err != nil || launched.Before(start) || launched.After(ready) {
+			continue
+		}
+		t.Logf("metric %s_before_process_ms %d", label, launched.Sub(start).Milliseconds())
+		t.Logf("metric %s_process_to_routes_ms %d", label, ready.Sub(launched).Milliseconds())
+		return
+	}
 }
 
 func soakTunnel(t *testing.T, ctx context.Context, resolver *net.Resolver, frames <-chan state, duration time.Duration) {
