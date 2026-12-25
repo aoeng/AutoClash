@@ -1,0 +1,40 @@
+name: Windows TUN timings
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache: false
+      - name: Prepare verified engine and driver
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 -RuntimeOnly
+      - name: Compare consecutive tunnel lifecycles
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          AUTOCLASH_RUNNER: ${{ runner.environment }}
+          AUTOCLASH_TIMING_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
+        run: |
+          if (Get-Process autoclash,mihomo,autoclash-proxy -ErrorAction SilentlyContinue) { throw 'Existing client' }
+          $result = @(& go test -count=1 -v -timeout=3m -run '^TestHostedReconnectTimings$' ./internal/core 2>&1)
+          $code = $LASTEXITCODE
+          foreach ($line in $result) {
+            if ($line -match 'timing (cold|same|alternate) [a-z0-9_= ]+$') {
+              $Matches[0] | Tee-Object -Variable timing
+              "- $timing" | Add-Content $env:GITHUB_STEP_SUMMARY
+            }
+            if ($line -match '(reconnect_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
+          }
+          if ($code -or !($result -match '^--- PASS: TestHostedReconnectTimings ')) { throw 'Incomplete timing run' }
