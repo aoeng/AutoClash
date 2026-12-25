@@ -56,9 +56,12 @@ class _AutoClashAppState extends State<AutoClashApp> {
   List<Object?>? _wake;
   String _pendingAction = '';
   bool _saveFailed = false;
+  static const _mac = MethodChannel('autoclash/mac');
+  bool _macSettingsAvailable = false;
+  VpnPhase? _lastMacPhase;
   late final _writer = PreferenceWriter(_writePreferences, () {
     _saveFailed = true;
-    if (mounted) _notice('无法保存 Windows 设置，重新打开后将使用上次保存的配置');
+    if (mounted) _notice('无法保存设置，重新打开后将使用上次保存的配置');
   });
 
   String get _helperPath =>
@@ -68,6 +71,11 @@ class _AutoClashAppState extends State<AutoClashApp> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isMacOS) {
+      _mac.setMethodCallHandler(_macAction);
+      unawaited(_loadMac());
+      return;
+    }
     if (!Platform.isWindows) {
       _configure(const {}, widget.bundledSources);
       if (Platform.isAndroid) {
@@ -79,6 +87,59 @@ class _AutoClashAppState extends State<AutoClashApp> {
     // Decide whether to show the window only after reading silent_start.
     WidgetsBinding.instance.deferFirstFrame();
     unawaited(_loadWindows());
+  }
+
+  Future<void> _loadMac() async {
+    Payload prefs = const {};
+    try {
+      final raw = await _mac
+          .invokeMethod<String>('readPreferences')
+          .timeout(const Duration(seconds: 8));
+      if (raw != null) {
+        prefs = jsonDecode(raw) as Payload;
+        _macSettingsAvailable = true;
+      }
+    } on Object {
+      // Never overwrite a temporarily unavailable keychain with defaults.
+    }
+    if (!mounted) return;
+    final ids = prefs['public_ids'];
+    final enabled = ids is List ? ids.whereType<String>().toSet() : <String>{};
+    setState(() {
+      _configure(prefs, [
+        for (final source in widget.bundledSources)
+          source.copyWith(enabled: enabled.contains(source.id)),
+        ..._restoreManualSources(prefs['sources']),
+      ]);
+    });
+    _rules.addListener(_savePreferences);
+    _subscriptions.addListener(_savePreferences);
+    _native!.addListener(_syncMacMenu);
+    _syncMacMenu();
+    if (!_macSettingsAvailable) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notice('无法读取钥匙串，本次更改仅在当前会话有效');
+      });
+    }
+  }
+
+  Future<void> _macAction(MethodCall call) async {
+    if (!mounted) return;
+    switch (call.method) {
+      case 'toggle':
+        _native?.toggle();
+      case 'nodes':
+        _shell.currentState?.openNodes();
+      case 'flush':
+        await _writer.flush();
+    }
+  }
+
+  void _syncMacMenu() {
+    final phase = _native!.snapshot.phase;
+    if (phase == _lastMacPhase) return;
+    _lastMacPhase = phase;
+    unawaited(_mac.invokeMethod<void>('state', phase.name).catchError((Object _) {}));
   }
 
   Future<void> _loadWindows() async {
@@ -358,10 +419,11 @@ class _AutoClashAppState extends State<AutoClashApp> {
     _maintenance?.dispose();
     _androidUpdates?.dispose();
     if (_windowsProxy != null) _tray.setMethodCallHandler(null);
+    if (Platform.isMacOS) _mac.setMethodCallHandler(null);
     _native?.dispose();
     _windowsProxy?.dispose();
     if (_configured) {
-      if (Platform.isWindows) unawaited(_writer.flush());
+      if (Platform.isWindows || Platform.isMacOS) unawaited(_writer.flush());
       _rules.dispose();
       _subscriptions.dispose();
     }
@@ -410,10 +472,8 @@ class _AutoClashAppState extends State<AutoClashApp> {
 
   void _setThemeMode(ThemeMode mode) {
     setState(() => _themeMode = mode);
-    if (Platform.isWindows) {
-      _syncFrameTheme();
-      _savePreferences();
-    }
+    if (Platform.isWindows) _syncFrameTheme();
+    if (Platform.isWindows || Platform.isMacOS) _savePreferences();
   }
 
   Future<Payload> _readPreferences() async {
@@ -536,6 +596,13 @@ class _AutoClashAppState extends State<AutoClashApp> {
 
   Future<bool> _writePreferences(Payload prefs) async {
     try {
+      if (Platform.isMacOS) {
+        return await _mac.invokeMethod<bool>(
+              'writePreferences',
+              jsonEncode(prefs),
+            ) ==
+            true;
+      }
       final process = await Process.start(_helperPath, const ['--preferences']);
       unawaited(process.stderr.drain<void>());
       final result = process.stdout.transform(utf8.decoder).join();
@@ -556,8 +623,16 @@ class _AutoClashAppState extends State<AutoClashApp> {
     'system_proxy': !_windowsProxy!.useTun,
   };
 
-  void _savePreferences() =>
+  void _savePreferences() {
+    if (Platform.isMacOS) {
+      if (!_macSettingsAvailable) return;
+      _writer.schedule(_preferences());
+      // The system can terminate the application without opening the menu.
+      unawaited(_writer.flush());
+    } else {
       _writer.schedule(_localPreferences(_preferences()));
+    }
+  }
 
   Future<bool> _restoreBackup(Payload prefs) async {
     final rules = _restoreRules(prefs['rules']);

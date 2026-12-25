@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15
             cpu: arm64
           - runner: macos-26-intel
             cpu: x86_64
@@ -42,9 +42,30 @@ jobs:
           go test -timeout=3m -count=1 -tags=with_gvisor -v ./...
           go vet -tags=with_gvisor ./...
 
+  interface:
+    name: Mac interface and settings
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - name: Check desktop actions and application state
+        working-directory: apps/client
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          dart format --output=none lib test
+          flutter analyze
+          flutter test -r expanded test/app/macos_client_test.dart test/features/home/native_vpn_controller_test.dart
+
   universal:
     name: Build macOS universal
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -66,6 +87,7 @@ jobs:
           flutter build macos --release --config-only
           xcodebuild -version
       - name: Bind both macOS architectures
+        id: bind
         run: |
           set -euo pipefail
           version="$(cd apps/desktop/mobile && go list -m -f '{{.Version}}' golang.org/x/mobile)"
@@ -73,7 +95,19 @@ jobs:
           go install "golang.org/x/mobile/cmd/gobind@$version"
           export PATH="$(go env GOPATH)/bin:$PATH"
           bash apps/client/ios/AppleVPN/build-engine.sh macos
+      - name: Exercise Swift packet delivery and engine restart
+        run: |
+          set -euo pipefail
+          apple=apps/client/ios/AppleVPN
+          engine=("$apple"/Mobile.xcframework/macos-*/Mobile.framework)
+          swiftc -swift-version 5 -D AUTOCLASH_PACKET_ENGINE -F "$(dirname "${engine[0]}")" \
+            -framework Mobile -framework NetworkExtension -framework Network -framework Security \
+            -framework SystemConfiguration -framework CoreFoundation -lresolv \
+            "$apple/TunnelWire.swift" "$apple/PacketTunnelProvider.swift" "$apple/AutoClashPacketEngine.swift" \
+            scripts/ci-macos-tunnel.swift -o "$RUNNER_TEMP/mac-smoke"
+          "$RUNNER_TEMP/mac-smoke"
       - name: Build unsigned application with PacketTunnel
+        if: ${{ !cancelled() && steps.bind.outcome == 'success' }}
         working-directory: apps/client
         run: |
           set -euo pipefail
