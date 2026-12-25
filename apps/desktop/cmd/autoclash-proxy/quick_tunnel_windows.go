@@ -42,8 +42,10 @@ func prepareQuickSession(ctx context.Context, request command, rules []routing.R
 	fail := func(message string) prepared {
 		return prepared{result: state{State: "failed", Message: message}}
 	}
-	network, now := networkID(), time.Now()
-	path := capturePhysical()
+	// Capture identity and physical DNS from the same route enumeration.
+	uplink := primaryUplink()
+	network, now := uplink.identity(), time.Now()
+	path := physicalFor(uplink)
 	retry := func(reason string) prepared {
 		return prepared{result: state{State: "failed", Message: "等待重新连接", Retry: reason}}
 	}

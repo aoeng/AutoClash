@@ -208,7 +208,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
         _sleepTimer != null) {
       return;
     }
-    _sleepTimer = Timer(Duration(seconds: _light ? 8 : 30), () async {
+    _sleepTimer = Timer(Duration(seconds: _light ? 2 : 10), () async {
       _sleepTimer = null;
       if (!mounted || !_hidden || _exiting) return;
       if (!_light) {
@@ -234,9 +234,11 @@ class _AutoClashAppState extends State<AutoClashApp> {
         return;
       }
       try {
-        await _tray.invokeMethod<void>('suspend');
+        final suspended = await _tray.invokeMethod<bool>('suspend');
+        if (suspended != true && safe()) _planSleep();
       } on Object {
         // The live view remains an ordinary hidden tray client.
+        if (safe()) _planSleep();
       }
     });
   }

@@ -36,7 +36,11 @@ func physicalFrom(ctx context.Context) *physicalPath {
 }
 
 func capturePhysical() *physicalPath {
-	index := primaryUplink().index
+	return physicalFor(primaryUplink())
+}
+
+func physicalFor(u uplink) *physicalPath {
+	index := u.index
 	if index == 0 {
 		return nil
 	}
@@ -44,7 +48,7 @@ func capturePhysical() *physicalPath {
 	if err != nil || adapter.Name == core.WindowsTunnelDevice || adapter.Flags&(net.FlagUp|net.FlagLoopback) != net.FlagUp {
 		return nil
 	}
-	path := &physicalPath{index: index, name: adapter.Name, dns: physicalDNS(index)}
+	path := &physicalPath{index: index, name: adapter.Name, dns: u.dns}
 	if len(path.dns) == 0 {
 		return nil
 	}

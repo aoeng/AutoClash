@@ -26,6 +26,8 @@ if ((Test-Path -LiteralPath $work) -or (Test-Path -LiteralPath "$env:LOCALAPPDAT
 New-Item -ItemType Directory -Path $work,$report -Force | Out-Null
 $cases = [Collections.Generic.List[object]]::new()
 $metrics = [ordered]@{}
+$minutes = [int]$env:AUTOCLASH_SOAK_MINUTES
+if ($minutes -ne 0 -and ($minutes -lt 10 -or $minutes -gt 180)) { throw 'Invalid soak duration' }
 $proxyKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
 function Get-ProxySnapshot {
     Get-ItemProperty -LiteralPath $proxyKey | Select-Object ProxyEnable,ProxyServer,ProxyOverride,AutoConfigURL | ConvertTo-Json -Compress
@@ -57,7 +59,8 @@ function Invoke-Setup([string]$Path, [string]$Extra = '') {
 }
 function Invoke-CheckedTests([string]$Package, [string[]]$Names) {
     $pattern = '^(' + ($Names -join '|') + ')$'
-    $lines = @(& go test -count=1 -timeout=100s -v -run $pattern $Package 2>&1)
+    $timeout = if ($Names -contains 'TestInstalledTunServiceSmoke') { $minutes * 60 + 100 } else { 100 }
+    $lines = @(& go test -count=1 "-timeout=${timeout}s" -v -run $pattern $Package 2>&1)
     $code = $LASTEXITCODE
     foreach ($line in $lines) {
         if ($line -match 'metric ([a-z0-9_]+) ([0-9]+)$') { $metrics[$Matches[1]] = [long]$Matches[2] }
@@ -107,6 +110,16 @@ try {
             $metrics.ui_working_set_mib = [math]::Round($app.WorkingSet64 / 1MB, 1)
             $metrics.ui_private_mib = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
             if ((Get-ProxySnapshot) -ne $before) { throw 'Unexpected system proxy on first launch' }
+            # Explorer may be absent on a hosted runner. Only record a tray
+            # sample if the same process actually hides and remains alive.
+            if ($app.CloseMainWindow()) {
+                Start-Sleep -Seconds 6
+                $app.Refresh()
+                if (!$app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero) {
+                    $metrics.tray_working_set_mib = [math]::Round($app.WorkingSet64 / 1MB, 1)
+                    $metrics.tray_private_mib = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
+                }
+            }
         } finally {
             if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
         }
@@ -174,7 +187,51 @@ try {
         if ((Get-Service AutoClashTun).Status -ne 'Running') { throw 'Service not running' }
         $env:AUTOCLASH_SMOKE_TUN = '1'
         $env:AUTOCLASH_SMOKE_TUN_URL = "https://raw.githubusercontent.com/aoeng/AutoClash/$env:GITHUB_SHA/README.md"
-        Invoke-CheckedTests './cmd/autoclash-proxy' @('TestInstalledTunServiceSmoke')
+        if (!$minutes) {
+            Invoke-CheckedTests './cmd/autoclash-proxy' @('TestInstalledTunServiceSmoke')
+            return
+        }
+        $app = Start-Process -FilePath "$install/autoclash.exe" -WorkingDirectory $install -WindowStyle Hidden -PassThru
+        $sampler = $null
+        try {
+            $sampler = Start-ThreadJob -ArgumentList $app.Id,$report -ScriptBlock {
+                param($AppId, $ReportDir)
+                $ErrorActionPreference = 'Stop'
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                while ($clock.Elapsed.TotalSeconds -lt [int]$env:AUTOCLASH_SOAK_MINUTES * 60 - 10) {
+                    Start-Sleep -Seconds 10
+                    $ui = Get-Process -Id $AppId
+                    $engine = @(Get-Process -Name mihomo -ErrorAction SilentlyContinue)
+                    if (!$engine.Count) { continue }
+                    $service = Get-Process -Name autoclash-proxy | Where-Object Path -Like '*\AutoClash Tun\autoclash-proxy.exe'
+                    foreach ($process in @($ui,$service,$engine[0])) {
+                        [pscustomobject]@{
+                            seconds = [int]$clock.Elapsed.TotalSeconds
+                            process = $process.ProcessName
+                            pid = $process.Id
+                            private_mib = [math]::Round($process.PrivateMemorySize64 / 1MB, 2)
+                            working_mib = [math]::Round($process.WorkingSet64 / 1MB, 2)
+                            handles = $process.HandleCount
+                            cpu_seconds = $process.CPU
+                        } | Export-Csv "$ReportDir/windows.csv" -Append -NoTypeInformation
+                    }
+                }
+            }
+            Invoke-CheckedTests './cmd/autoclash-proxy' @('TestInstalledTunServiceSmoke')
+            if ($app.HasExited -or !$app.Responding -or $sampler.State -notin 'Running','Completed') { throw 'Endurance observer stopped' }
+        } finally {
+            if ($sampler) { Remove-Job -Job $sampler -Force }
+            if (!$app.HasExited) { $app.Kill($true); $app.WaitForExit() }
+        }
+        foreach ($name in 'autoclash','autoclash-proxy','mihomo') {
+            $samples = @(Import-Csv "$report/windows.csv" | Where-Object process -EQ $name)
+            if ($samples.Count -lt $minutes * 5 -or @($samples.pid | Select-Object -Unique).Count -ne 1) {
+                throw 'Missing samples or process restarted during endurance test'
+            }
+            $metrics["${name}_samples"] = $samples.Count
+            $metrics["${name}_private_growth_mib"] = [math]::Round([double]$samples[-1].private_mib - [double]$samples[0].private_mib, 2)
+            $metrics["${name}_handle_delta"] = [int]$samples[-1].handles - [int]$samples[0].handles
+        }
     }
 } finally {
     $env:AUTOCLASH_SMOKE_TUN = ''

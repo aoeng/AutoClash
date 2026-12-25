@@ -58,7 +58,6 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     if (widget.windowsProxy != null) _syncLogin();
-    widget.windowsProxy?.loadMeasurementHistory();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) widget.windowsProxy?.checkService();
     });
@@ -227,6 +226,13 @@ class _SettingsPageState extends State<SettingsPage> {
                       icon: Icons.memory_outlined,
                       title: 'Windows TUN 服务',
                       value: info.label,
+                      compactValue: switch (info.health) {
+                        ServiceHealth.ready => '已就绪',
+                        ServiceHealth.upgrade => '需要升级',
+                        ServiceHealth.unavailable => '无法连接',
+                        ServiceHealth.installing => '正在安装',
+                        _ => info.label,
+                      },
                       trailing: windows.canInstall
                           ? TextButton(
                               onPressed: () => _install(windows),
@@ -340,6 +346,9 @@ class _SettingsPageState extends State<SettingsPage> {
     WindowsProxyController windows,
     ProxyGroup target,
   ) async {
+    // Only the region picker needs the complete saved node inventory.
+    await windows.loadMeasurementHistory();
+    if (!mounted) return;
     final preferred = windows.regionFor(target);
     final regions = <String>{
       if (preferred.isNotEmpty) preferred,
@@ -379,48 +388,76 @@ class _Setting extends StatelessWidget {
     required this.icon,
     required this.title,
     this.value,
+    this.compactValue,
     this.onTap,
     this.trailing,
   });
   final IconData icon;
   final String title;
   final String? value;
+  final String? compactValue;
   final VoidCallback? onTap;
   final Widget? trailing;
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 60),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: context.palette.mutedInk),
-          const SizedBox(width: 16),
-          Expanded(
-            flex: 3,
-            child: Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.w500),
-            ),
-          ),
-          if (value != null)
-            Expanded(
-              flex: 2,
-              child: Text(
-                value!,
-                textAlign: TextAlign.end,
-                style: TextStyle(color: context.palette.mutedInk, fontSize: 13),
+  Widget build(BuildContext context) {
+    final compact = compactValue != null &&
+        (MediaQuery.sizeOf(context).width < 580 ||
+            MediaQuery.textScalerOf(context).scale(14) > 18);
+    return InkWell(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 60),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: context.palette.mutedInk),
+            const SizedBox(width: 16),
+            if (compact)
+              Expanded(
+                child: Tooltip(
+                  message: value!,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
+                        const SizedBox(height: 3),
+                        Text(
+                          compactValue!,
+                          style: TextStyle(color: context.palette.mutedInk, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
+              Expanded(
+                flex: 3,
+                child: Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
               ),
-            ),
-          const SizedBox(width: 6),
-          trailing ??
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 18,
-                color: context.palette.mutedInk,
+            if (!compact && value != null)
+              Expanded(
+                flex: 2,
+                child: Text(
+                  value!,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(color: context.palette.mutedInk, fontSize: 13),
+                ),
               ),
-        ],
+            const SizedBox(width: 6),
+            trailing ??
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: context.palette.mutedInk,
+                ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

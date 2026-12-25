@@ -244,11 +244,17 @@ void main() {
     await tester.tap(find.text('规则'));
     await tester.pumpAndSettle();
     expect(find.text('命中预览'), findsOneWidget);
+    expect(
+      tester.getCenter(find.byTooltip('管理规则')).dy,
+      lessThan(tester.getCenter(find.text('域名或 IP')).dy),
+    );
     await capture('05-rules-narrow');
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('Windows TUN 服务'), findsOneWidget);
     expect(find.text('升级'), findsOneWidget);
+    expect(find.text('需要升级'), findsOneWidget);
+    expect(find.byTooltip('服务协议或版本不兼容，请升级'), findsOneWidget);
     await capture('06-settings-narrow');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();

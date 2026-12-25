@@ -1,0 +1,67 @@
+name: Windows endurance
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Main-branch AutoClash packages run for this exact revision
+        type: string
+        required: true
+      minutes:
+        description: Minutes with an active TUN (10 to 180)
+        type: string
+        default: '30'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  soak:
+    if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 205
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the same trusted Windows build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run_id }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          if ($env:RUN -notmatch '^[0-9]+$' -or $env:MINUTES -notmatch '^[0-9]{2,3}$' -or
+              [int]$env:MINUTES -lt 10 -or [int]$env:MINUTES -gt 180) { throw 'Invalid inputs' }
+          $url = "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN"
+          $run = gh api $url | ConvertFrom-Json
+          if ($run.event -ne 'push' -or $run.head_sha -ne $env:GITHUB_SHA -or $run.head_branch -ne 'main' -or
+              $run.path -ne '.github/workflows/packages.yml') { throw 'Source mismatch' }
+          $jobs = (gh api "$url/jobs" | ConvertFrom-Json).jobs
+          if (!($jobs | Where-Object { $_.name -eq 'Windows x64' -and $_.conclusion -eq 'success' })) {
+            throw 'Windows candidate is not ready'
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: windows-x64
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache: false
+      - name: Sample client, service and engine during a continuous tunnel session
+        shell: pwsh
+        env:
+          AUTOCLASH_RUNNER: ${{ runner.environment }}
+          AUTOCLASH_SOAK_MINUTES: ${{ inputs.minutes }}
+        run: ./scripts/ci-windows-integration.ps1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-endurance
+          path: ${{ runner.temp }}/integration/windows.*
+          retention-days: 7
+          if-no-files-found: error

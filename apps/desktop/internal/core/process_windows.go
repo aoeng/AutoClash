@@ -254,16 +254,21 @@ func assignToJob(job windows.Handle, pid uint32) error {
 func (p *Process) waitReady(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
+	// Fast local engines often become ready inside the first 100 ms. Back off
+	// only while the process is starting, retaining the PID and version checks.
+	pause := 10 * time.Millisecond
+	timer := time.NewTimer(pause)
+	defer timer.Stop()
 	for {
 		select {
 		case <-p.Done:
 			return errors.New("Mihomo exited before startup")
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-tick.C:
+		case <-timer.C:
 		}
+		pause = min(100*time.Millisecond, 2*pause)
+		timer.Reset(pause)
 		version, err := p.Client.Version(ctx)
 		if err != nil {
 			continue

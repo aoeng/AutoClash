@@ -55,8 +55,11 @@ func (p *Process) StartTunnel(ctx context.Context) error {
 	if err := p.SetTunnel(ctx, true); err != nil {
 		return errors.New("Mihomo 未接受 TUN 配置")
 	}
-	tick := time.NewTicker(100 * time.Millisecond)
-	defer tick.Stop()
+	// Promptly observe a warm adapter without polling at high frequency
+	// throughout a slow driver installation.
+	pause := 15 * time.Millisecond
+	timer := time.NewTimer(pause)
+	defer timer.Stop()
 	for {
 		if p.TunnelHealthy() {
 			return nil
@@ -69,7 +72,9 @@ func (p *Process) StartTunnel(ctx context.Context) error {
 		case <-ctx.Done():
 			index, ipv4, ipv6 := tunnelRoutes()
 			return fmt.Errorf("Windows 路由未就绪 (TUN=%d IPv4=%d IPv6=%d)", index, ipv4, ipv6)
-		case <-tick.C:
+		case <-timer.C:
+			pause = min(100*time.Millisecond, 2*pause)
+			timer.Reset(pause)
 		}
 	}
 }

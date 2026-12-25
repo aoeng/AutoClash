@@ -37,12 +37,27 @@ class ProxyDomainsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 440;
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
     return ClientPage(
       title: '分流规则',
-      action: TextButton.icon(
-        icon: const Icon(Icons.search_rounded, size: 18),
-        label: const Text('命中预览'),
-        onPressed: () => _showDialog(context, preview: true),
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (narrow && largeText)
+            IconButton(
+              tooltip: '命中预览',
+              icon: const Icon(Icons.search_rounded),
+              onPressed: () => _showDialog(context, preview: true),
+            )
+          else
+            TextButton.icon(
+              icon: const Icon(Icons.search_rounded, size: 18),
+              label: const Text('命中预览'),
+              onPressed: () => _showDialog(context, preview: true),
+            ),
+          if (narrow) RuleTools(controller, grouped),
+        ],
       ),
       child: ListenableBuilder(
         listenable: controller,
@@ -72,7 +87,7 @@ class ProxyDomainsPage extends StatelessWidget {
                       onPressed: () => _showDialog(context, application: true),
                       label: const Text('应用规则'),
                     ),
-                  RuleTools(controller, grouped),
+                  if (!narrow) RuleTools(controller, grouped),
                 ],
               ),
               const SizedBox(height: 18),

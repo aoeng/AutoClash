@@ -154,6 +154,13 @@ func updateGroupState(current *state, groups []groupState) {
 func assignGroups(ctx context.Context, client *core.ControlClient, groups []groupState) error {
 	for _, group := range groups {
 		name, choice := core.SelectorName(group.Group, groupName), nodeChoice(group)
+		// New groups default to DIRECT. Confirm it first and avoid a needless
+		// selection change. Reloaded groups can still carry an older choice.
+		if choice == "DIRECT" {
+			if selected, err := client.SelectedProxy(ctx, name); err == nil && selected == choice {
+				continue
+			}
+		}
 		if err := client.SelectProxy(ctx, name, choice); err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -21,15 +22,38 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 	if os.Getenv("AUTOCLASH_SMOKE_TUN") != "1" {
 		t.Skip("set AUTOCLASH_SMOKE_TUN=1 to exercise the installed Windows service")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	soak := time.Duration(0)
+	if raw := os.Getenv("AUTOCLASH_SOAK_MINUTES"); raw != "" {
+		minutes, err := strconv.Atoi(raw)
+		if err != nil || minutes < 10 || minutes > 180 || os.Getenv("GITHUB_ACTIONS") != "true" {
+			t.Fatal("invalid cloud soak duration")
+		}
+		soak = time.Duration(minutes) * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second+soak)
 	defer cancel()
 	connection, err := connectService(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(40 * time.Second))
+	_ = connection.SetDeadline(time.Now().Add(40*time.Second + soak))
 	encoder, decoder := json.NewEncoder(connection), json.NewDecoder(connection)
+	frames := make(chan state, 4)
+	go func() {
+		defer close(frames)
+		for {
+			var next state
+			if decoder.Decode(&next) != nil {
+				return
+			}
+			select {
+			case frames <- next:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	send := func(action string) {
 		t.Helper()
 		request := command{Action: action, QuickStart: action == "start"}
@@ -46,9 +70,9 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 	read := func(wanted string) state {
 		t.Helper()
 		for {
-			var snapshot state
-			if err := decoder.Decode(&snapshot); err != nil {
-				t.Fatal(err)
+			snapshot, ok := <-frames
+			if !ok {
+				t.Fatal("service disconnected before expected state")
 			}
 			if snapshot.State == wanted {
 				return snapshot
@@ -98,14 +122,23 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		}
 		transport.CloseIdleConnections()
 	}
+	if soak > 0 {
+		// Drain state frames continuously. A stalled reader must not look like
+		// a service failure. Keep using this decoder for the final stop.
+		soakTunnel(t, ctx, &resolver, frames, soak)
+	}
 	send("stop")
 	if snapshot := read("stopped"); snapshot.Tunnel || core.TunnelReady() {
 		t.Fatal("Windows still prefers the TUN after stop")
 	}
 	t.Log("TUN stopped and system routes released")
+	started = time.Now()
 	send("start")
 	read("connecting")
-	read("direct")
+	if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
+		t.Fatal("warm reconnect did not activate TUN")
+	}
+	t.Logf("metric tun_reconnect_ms %d", time.Since(started).Milliseconds())
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +152,39 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		}
 	}
 	t.Log("client disconnect released the TUN routes")
+}
+
+func soakTunnel(t *testing.T, ctx context.Context, resolver *net.Resolver, frames <-chan state, duration time.Duration) {
+	t.Helper()
+	started := time.Now()
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	prefix := netip.MustParsePrefix("198.18.0.0/16")
+	checks := 0
+	for checks < int(duration/(10*time.Second)) {
+		select {
+		case <-ctx.Done():
+			t.Fatal("endurance timeout")
+		case frame, ok := <-frames:
+			if !ok || frame.State == "failed" || frame.State == "stopped" {
+				t.Fatal("service session ended during endurance test")
+			}
+			continue
+		case <-tick.C:
+		}
+		if !core.TunnelReady() {
+			t.Fatal("tunnel route lost during endurance test")
+		}
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		answers, err := resolver.LookupNetIP(probe, "ip4", "tick-"+strconv.Itoa(checks)+".example.test")
+		cancel()
+		if err != nil || len(answers) == 0 || !prefix.Contains(answers[0]) {
+			t.Fatal("endurance DNS check failed")
+		}
+		checks++
+	}
+	t.Logf("metric soak_seconds %d", int(time.Since(started).Seconds()))
+	t.Logf("metric soak_dns_checks %d", checks)
 }
 
 // This opt-in test offers all bundled sources to the installed TUN service.

@@ -96,9 +96,10 @@ bool FlutterWindow::StartView() {
       return;
     }
     if (method == "suspend") {
-      sleep_requested_ = icon_present_ && !exiting_ && !IsWindowVisible(GetHandle());
+      sleep_requested_ = icon_present_ && !active_menu_ && !exiting_ &&
+                         !IsWindowVisible(GetHandle());
       if (sleep_requested_) PostMessageW(GetHandle(), kSuspend, 0, 0);
-      result->Success();
+      result->Success(Value(sleep_requested_));
       return;
     }
     if (method == "scheduleUpdate") {
