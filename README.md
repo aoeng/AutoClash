@@ -58,7 +58,7 @@ AutoClash 是一个以 Windows 为主的跨平台代理客户端。你可以让�
 | [Windows 11 x64](docs/07-windows-system-proxy.md) | 主要开发平台，支持 TUN 服务、系统代理、三组分流和托盘。预览版仍需真机安装与网络恢复验收 |
 | [Linux x64](docs/09-linux.md) | 自 0.4.1+9 起包含 Mihomo 和服务安装脚本，需 systemd、GTK 3 和 TUN |
 | [Android](docs/10-android.md) | Android 7.0 起，支持 VPN 授权和分架构更新，真机验收待完成 |
-| [macOS 12+](docs/11-apple.md) | Intel 与 Apple 芯片共用通用包，包含菜单栏、钥匙串设置和 Packet Tunnel 扩展。[云端候选](https://github.com/aoeng/AutoClash/actions/workflows/macos.yml) 未签名，待系统授权和真机验收 |
+| [macOS 13+](docs/11-apple.md) | Intel 与 Apple 芯片共用通用包，包含菜单栏、钥匙串设置和 Packet Tunnel 扩展。[云端候选](https://github.com/aoeng/AutoClash/actions/workflows/macos.yml) 未签名，待系统授权和真机验收 |
 | [iOS](docs/11-apple.md) | 已接入平台宿主，签名、系统授权和真机验收待完成 |
 
 ## 开发与构建

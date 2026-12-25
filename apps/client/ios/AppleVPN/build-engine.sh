@@ -11,7 +11,7 @@ case "${1:-all}" in
   *) echo 'usage: build-engine.sh [all|macos]' >&2; exit 2 ;;
 esac
 cd "$mobile_dir"
-gomobile bind -target="$targets" -tags=with_gvisor -iosversion=15.0 -macosversion=12.0 -ldflags="-s -w" \
+gomobile bind -target="$targets" -tags=with_gvisor -iosversion=15.0 -macosversion=13.0 -ldflags="-s -w" \
   -o "$framework" .
 
 # Xcode's optional include keeps the extension buildable without a local Go

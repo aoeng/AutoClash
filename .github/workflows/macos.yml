@@ -93,6 +93,7 @@ jobs:
         with:
           path: ${{ steps.tools.outputs.cache }}
           key: macos-bind-${{ runner.arch }}-${{ steps.tools.outputs.version }}-${{ hashFiles('apps/desktop/**/go.sum', 'apps/client/ios/AppleVPN/build-engine.sh') }}
+          restore-keys: macos-bind-${{ runner.arch }}-${{ steps.tools.outputs.version }}-
       - name: Bind both macOS architectures
         id: bind
         run: |
@@ -120,6 +121,7 @@ jobs:
             scripts/ci-macos-tunnel.swift -o "$RUNNER_TEMP/mac-smoke"
           "$RUNNER_TEMP/mac-smoke"
       - name: Build unsigned application with PacketTunnel
+        id: app
         if: ${{ !cancelled() && steps.bind.outcome == 'success' }}
         working-directory: apps/client
         run: |
@@ -128,6 +130,8 @@ jobs:
             -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac" \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" build
       - name: Verify executable architectures and extension identity
+        id: verify
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app"
@@ -136,6 +140,7 @@ jobs:
           ditto -c -k --keepParent "$app" "$out"
           shasum -a 256 "$out" > "$out.sha256"
       - name: Launch an isolated copy and verify a visible window
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
         timeout-minutes: 3
         run: bash scripts/ci-macos-window.sh "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app"
       - uses: actions/upload-artifact@v4

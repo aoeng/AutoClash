@@ -67,8 +67,8 @@ enum MacTunnelSmoke {
             returned.wait(timeout: .now() + 5) == .success,
             failed.wait(timeout: .now()) == .timedOut else { throw Failure.timeout }
       queue.sync { engine.stop() }
-      guard let raw = MobileStatus(),
-            TunnelWire.object(Data(raw.utf8))?["state"] as? String == "stopped" else { throw Failure.lifecycle }
+      guard TunnelWire.object(Data(MobileStatus().utf8))?["state"] as? String == "stopped"
+      else { throw Failure.lifecycle }
     }
     print("Swift packet adapter: settings, rule change, sleep/wake, fake-IP DNS and two restarts passed")
   }

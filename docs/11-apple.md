@@ -26,7 +26,7 @@
 
 | 项目 | 当前约定 |
 | --- | --- |
-| 最低系统 | iOS 15、macOS 12 |
+| 最低系统 | iOS 15、macOS 13，Mac 最低版本与 [Go 1.27](https://go.dev/doc/go1.27#darwin) 一致 |
 | 主程序和扩展 | `dev.autoclash.autoclash`、`dev.autoclash.autoclash.PacketTunnel` |
 | App Group | `group.dev.autoclash.autoclash`，两个进程启动前检查共享容器可访问性 |
 | Network Extension | 主程序与扩展声明 `packet-tunnel-provider`，macOS 开启沙箱和扩展出站网络能力 |
