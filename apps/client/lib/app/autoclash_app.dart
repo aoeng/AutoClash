@@ -42,6 +42,8 @@ class _AutoClashAppState extends State<AutoClashApp> {
   }
 
   ThemeMode _themeMode = ThemeMode.dark;
+  late final _lightTheme = buildLightTheme();
+  late final _darkTheme = buildDarkTheme();
   late final PreviewRulesController _rules;
   late final PreviewSubscriptionsController _subscriptions;
   NativeVpnController? _native;
@@ -375,8 +377,8 @@ class _AutoClashAppState extends State<AutoClashApp> {
         scaffoldMessengerKey: _messenger,
         title: 'AutoClash',
         debugShowCheckedModeBanner: false,
-        theme: buildLightTheme(),
-        darkTheme: buildDarkTheme(),
+        theme: _lightTheme,
+        darkTheme: _darkTheme,
         themeMode: _themeMode,
         home: HomePage(
           shellKey: _shell,

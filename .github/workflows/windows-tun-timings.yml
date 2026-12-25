@@ -7,6 +7,10 @@ permissions:
 jobs:
   profile:
     if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        first_reconnect: [same, alternate, settle]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -25,6 +29,7 @@ jobs:
         working-directory: apps/desktop
         env:
           AUTOCLASH_RUNNER: ${{ runner.environment }}
+          AUTOCLASH_FIRST_RECONNECT: ${{ matrix.first_reconnect }}
           AUTOCLASH_TIMING_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
         run: |
           if (Get-Process autoclash,mihomo,autoclash-proxy -ErrorAction SilentlyContinue) { throw 'Existing client' }

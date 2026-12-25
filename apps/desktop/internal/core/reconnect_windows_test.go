@@ -23,8 +23,15 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
+	// Windows' first ever reconnect can differ from later reconnects.
+	// Compare it on fresh machines, not against a warmed up third request.
+	devices := []string{a, a, b, a, b, b, a, a}
+	first := os.Getenv("AUTOCLASH_FIRST_RECONNECT")
+	if first == "alternate" {
+		devices[1] = b
+	}
 	var previous string
-	for i, name := range []string{a, a, b, a, b, b, a, a} {
+	for i, name := range devices {
 		mode := "cold"
 		if i != 0 {
 			mode = "same"
@@ -33,6 +40,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 			}
 		}
 		previous = name
+		if i == 1 && first == "settle" {
+			time.Sleep(300 * time.Millisecond)
+		}
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
 			defer cancel()

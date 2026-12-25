@@ -40,7 +40,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1280, 720);
+  // Fit the desktop navigation without allocating a full-width rendering
+  // surface for the small dashboard. The window remains freely resizable.
+  Win32Window::Size size(920, 680);
   if (!window.Create(L"AutoClash", origin, size)) {
     return EXIT_FAILURE;
   }
