@@ -15,6 +15,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     required this.rules,
     required this.subscriptions,
     required this.host,
+    this.desktopTun,
     bool autoConnect = false,
   }) {
     _sources = _enabledSources();
@@ -37,6 +38,14 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
   final RulesController rules;
   final SubscriptionsController subscriptions;
   final NativeVpnTransport host;
+  final bool Function()? desktopTun;
+
+  bool _confirmed(Map<String, dynamic> state) {
+    if (desktopTun?.call() == false) {
+      return state['system_proxy'] == true && state['tunnel'] == false;
+    }
+    return state['tunnel'] == true && state['system_proxy'] != true;
+  }
   late final StreamSubscription<String> _events;
   late Map<String, String> _sources;
   Timer? _poll;
@@ -78,7 +87,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
       final page = jsonDecode(response!) as Map<String, dynamic>;
       if (page['nodes_version'] != version ||
           page['offset'] != offset ||
-          page['tunnel'] != true ||
+          !_confirmed(page) ||
           page['node_count'] != _nodeCount) {
         throw const FormatException();
       }
@@ -156,6 +165,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     unawaited(
       _send({
         'action': 'start',
+        if (desktopTun case final useTun?) 'mode': useTun() ? 'tun' : 'proxy',
         'sources': [
           for (final entry in _sources.entries)
             {'id': entry.key, 'url': entry.value},
@@ -285,7 +295,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
         return;
       }
       if ((phase == VpnPhase.running || phase == VpnPhase.noNodes) &&
-          state['tunnel'] != true) {
+          !_confirmed(state)) {
         _failure('转发引擎未确认 VPN 已开启');
         return;
       }

@@ -8,7 +8,11 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 app="$RUNNER_TEMP/launch/AutoClash.app"
 mkdir -p "$(dirname "$app")"
 ditto "${1:?supply the macOS app path}" "$app"
-codesign --force --deep --sign - "$app"
+if [[ -x "$app/Contents/Helpers/AutoClashEngine" ]]; then
+  codesign --verify --strict --deep "$app"
+else
+  codesign --force --deep --sign - "$app"
+fi
 "$app/Contents/MacOS/AutoClash" >"$RUNNER_TEMP/mac-launch.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT

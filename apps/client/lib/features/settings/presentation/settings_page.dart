@@ -223,6 +223,24 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
           if (MacSettingsScope.of(context) case final mac?) ...[
+            if (mac.mode case final mode?) ...[
+              const SizedBox(height: 24),
+              const SectionTitle('连接模式'),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.language_outlined, size: 20),
+                title: const Text('全流量 TUN'),
+                subtitle: Text(
+                  mac.canSwitch
+                      ? (mode == MacMode.tun ? 'TUN' : '系统代理')
+                      : '断开后可切换',
+                ),
+                value: mode == MacMode.tun,
+                onChanged: mac.canSwitch
+                    ? (value) => mac.setMode(value ? MacMode.tun : MacMode.proxy)
+                    : null,
+              ),
+            ],
             const SizedBox(height: 24),
             const SectionTitle('启动'),
             if (mac.login case final login?) ...[
@@ -250,13 +268,15 @@ class _SettingsPageState extends State<SettingsPage> {
               value: mac.autoConnect,
               onChanged: mac.available && !_removing ? mac.setAutoConnect : null,
             ),
-            const SizedBox(height: 24),
-            const SectionTitle('系统'),
-            _Setting(
-              icon: Icons.vpn_key_off_outlined,
-              title: '移除 VPN 配置',
-              onTap: _removing ? null : () => _removeProfile(mac),
-            ),
+            if (mac.mode == null) ...[
+              const SizedBox(height: 24),
+              const SectionTitle('系统'),
+              _Setting(
+                icon: Icons.vpn_key_off_outlined,
+                title: '移除 VPN 配置',
+                onTap: _removing ? null : () => _removeProfile(mac),
+              ),
+            ],
           ],
           if (windows != null) ...[
             const SizedBox(height: 24),

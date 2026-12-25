@@ -5,6 +5,7 @@ import '../../../app/client_page.dart';
 import '../../rules/presentation/proxy_domains_page.dart';
 import '../../rules/application/rules_controller.dart';
 import '../../settings/presentation/settings_page.dart';
+import '../../settings/application/mac_settings.dart';
 import '../../subscriptions/application/subscriptions_controller.dart';
 import '../../subscriptions/presentation/subscriptions_page.dart';
 import '../application/native_vpn_controller.dart';
@@ -90,10 +91,11 @@ class HomePage extends StatelessWidget {
         final snapshot = controller.snapshot;
         final native = controller is NativeVpnController;
         final action = _nodeAction();
-        final tun = windowsProxy?.useTun ?? false;
+        final macMode = MacSettingsScope.of(context)?.mode;
+        final tun = windowsProxy?.useTun ?? (macMode == MacMode.tun);
         final status = connectionTitle(
           snapshot.phase,
-          systemProxy: windowsProxy != null && !tun,
+          systemProxy: (windowsProxy != null && !tun) || macMode == MacMode.proxy,
           windowsTun: tun,
           nativeVpn: native,
           stopping:
@@ -129,7 +131,7 @@ class HomePage extends StatelessWidget {
                         _ServiceStatus(controller: serviceHealth!),
                       ConnectSwitch(
                         phase: snapshot.phase,
-                        tunnel: tun || native,
+                        tunnel: tun || (native && macMode == null),
                         onPressed: canToggle ? controller.toggle : null,
                       ),
                       SizedBox(height: compact ? 8 : 20),

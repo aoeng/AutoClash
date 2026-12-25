@@ -3,16 +3,21 @@ import FlutterMacOS
 import Security
 import ServiceManagement
 
-// Use the signed app's keychain domain. A failed read must not turn into a
-// write of the default settings, and subscription URLs never go in defaults.
+// The standalone build uses the user's login keychain without Apple team
+// access groups. Never fall back to plaintext or overwrite unreadable data.
 private enum MacSettings {
   private static var query: [String: Any] {
-    [
+    var item: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "AutoClash") + ".preferences",
       kSecAttrAccount as String: "client.v1",
-      kSecUseDataProtectionKeychain as String: true,
     ]
+    #if AUTOCLASH_DESKTOP
+    item[kSecAttrAccount as String] = "desktop.v1"
+    #else
+    item[kSecUseDataProtectionKeychain as String] = true
+    #endif
+    return item
   }
 
   static func read() -> String? {
@@ -35,7 +40,9 @@ private enum MacSettings {
     if updated != errSecItemNotFound { return updated == errSecSuccess }
     var item = query
     item[kSecValueData as String] = data
+    #if !AUTOCLASH_DESKTOP
     item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    #endif
     return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
   }
 }
@@ -76,6 +83,12 @@ final class MacDesktop: NSObject {
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { reply(nil); return }
       switch call.method {
+      case "desktopMode":
+        #if AUTOCLASH_DESKTOP
+        reply(true)
+        #else
+        reply(false)
+        #endif
       case "readPreferences":
         self.storage.async { [weak self] in
           let value = MacSettings.read()

@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+enum MacMode { proxy, tun }
+
 class MacSettingsScope extends InheritedNotifier<MacSettings> {
   const MacSettingsScope({
     required MacSettings controller,
@@ -16,6 +18,7 @@ class MacSettingsScope extends InheritedNotifier<MacSettings> {
 /// independent, opt-in settings stored with the user's local preferences.
 class MacSettings extends ChangeNotifier {
   MacSettings({
+    this.mode,
     required this.available,
     required this.silentStart,
     required this.autoConnect,
@@ -26,6 +29,22 @@ class MacSettings extends ChangeNotifier {
 
   static const channel = MethodChannel('autoclash/mac');
   final bool available;
+  MacMode? mode;
+  bool canSwitch = true;
+
+  void setMode(MacMode value) {
+    if (mode == null || mode == value || !canSwitch) return;
+    mode = value;
+    onChanged();
+    notifyListeners();
+  }
+
+  void allowSwitch(bool value) {
+    if (canSwitch == value || _disposed) return;
+    canSwitch = value;
+    notifyListeners();
+  }
+
   bool silentStart;
   bool autoConnect;
   final VoidCallback onChanged;

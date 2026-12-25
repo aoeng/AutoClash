@@ -93,6 +93,11 @@ class _AutoClashAppState extends State<AutoClashApp> {
   Future<void> _loadMac() async {
     Payload prefs = const {};
     var available = false;
+    final desktop =
+        await _mac
+            .invokeMethod<bool>('desktopMode')
+            .catchError((Object _) => false) ==
+        true;
     try {
       final raw = await _mac
           .invokeMethod<String>('readPreferences')
@@ -108,6 +113,9 @@ class _AutoClashAppState extends State<AutoClashApp> {
     final ids = prefs['public_ids'];
     final enabled = ids is List ? ids.whereType<String>().toSet() : <String>{};
     final settings = MacSettings(
+      mode: desktop
+          ? (prefs['mode'] == 'tun' ? MacMode.tun : MacMode.proxy)
+          : null,
       available: available,
       silentStart: prefs['silent_start'] == true,
       autoConnect: prefs['auto_connect'] == true,
@@ -151,6 +159,9 @@ class _AutoClashAppState extends State<AutoClashApp> {
     final phase = _native!.snapshot.phase;
     if (phase == _lastMacPhase) return;
     _lastMacPhase = phase;
+    _macSettings?.allowSwitch(
+      phase == VpnPhase.stopped || phase == VpnPhase.failed,
+    );
     unawaited(
       _mac.invokeMethod<void>('state', phase.name).catchError((Object _) {}),
     );
@@ -263,6 +274,9 @@ class _AutoClashAppState extends State<AutoClashApp> {
         rules: _rules,
         subscriptions: _subscriptions,
         autoConnect: _macSettings?.autoConnect ?? false,
+        desktopTun: _macSettings?.mode == null
+            ? null
+            : () => _macSettings!.mode == MacMode.tun,
         host: Platform.isLinux
             ? LinuxVpnTransport()
             : const PlatformVpnTransport(),
@@ -581,6 +595,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
 
   Payload _preferences() => {
     if (_macSettings case final settings?) ...{
+      if (settings.mode case final mode?) 'mode': mode.name,
       'silent_start': settings.silentStart,
       'auto_connect': settings.autoConnect,
     },

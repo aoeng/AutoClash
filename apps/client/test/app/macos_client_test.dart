@@ -102,6 +102,72 @@ void main() {
     expect(writes, isEmpty);
   }, skip: !Platform.isMacOS);
 
+  testWidgets('Mac desktop protects mode changes and remembers TUN', (tester) async {
+    final modes = <String>[];
+    var preferences = '{}';
+    var state = '{"state":"stopped"}';
+    messenger.setMockMethodCallHandler(mac, (call) async {
+      switch (call.method) {
+        case 'desktopMode':
+          return true;
+        case 'readPreferences':
+          return preferences;
+        case 'writePreferences':
+          preferences = call.arguments as String;
+          return true;
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(vpn, (call) async {
+      if (call.method == 'status') return state;
+      final request = jsonDecode(call.arguments as String) as Map;
+      if (request['action'] == 'start') {
+        modes.add(request['mode'] as String);
+        state = modes.last == 'proxy'
+            ? '{"state":"direct","system_proxy":true,"tunnel":false}'
+            : '{"state":"direct","tunnel":true}';
+      } else {
+        state = '{"state":"stopped"}';
+      }
+      return state;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(mac, null);
+      messenger.setMockMethodCallHandler(vpn, null);
+    });
+    Future<void> toggle() async {
+      await messenger.handlePlatformMessage(
+        mac.name,
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('toggle')),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(const AutoClashApp());
+    await tester.pumpAndSettle();
+    expect(find.text('系统代理 已关闭'), findsOneWidget);
+    await toggle();
+    expect(modes, ['proxy']);
+    expect(find.text('系统代理 已开启 · 全部直连'), findsOneWidget);
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('移除 VPN 配置'), findsNothing);
+    expect(find.text('断开后可切换'), findsOneWidget);
+    await toggle();
+    await tester.tap(find.text('全流量 TUN'));
+    await tester.pumpAndSettle();
+    expect((jsonDecode(preferences) as Map)['mode'], 'tun');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(const AutoClashApp());
+    await tester.pumpAndSettle();
+    expect(find.text('TUN 已关闭'), findsOneWidget);
+    await toggle();
+    expect(modes, ['proxy', 'tun']);
+    expect(find.text('TUN 已开启 · 全部直连'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: !Platform.isMacOS);
+
   testWidgets('macOS opt-in startup and profile removal', (tester) async {
     final commands = <String>[];
     final saves = <Map<String, dynamic>>[];

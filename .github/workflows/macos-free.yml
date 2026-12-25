@@ -48,3 +48,60 @@ jobs:
           go vet -tags=with_gvisor ./...
           go test -timeout=3m ../internal/portable
           go vet ../internal/portable
+
+  interface:
+    name: Mac desktop interaction
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - working-directory: apps/client
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          dart format --output=none lib test
+          flutter analyze
+          flutter test -r expanded test/app/macos_client_test.dart test/features/home/native_vpn_controller_test.dart
+
+  universal:
+    name: Standalone macOS universal
+    runs-on: macos-26-intel
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/mobile/go.mod
+          cache-dependency-path: apps/desktop/mobile/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - name: Prepare standalone app
+        working-directory: apps/client
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build macos --release --config-only
+          echo "GOCACHE_DIR=$(go env GOCACHE)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.GOCACHE_DIR }}
+          key: mac-desktop-${{ runner.arch }}-${{ hashFiles('apps/desktop/mobile/go.sum') }}
+      - name: Package and launch the desktop edition
+        run: bash scripts/package-macos-desktop.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal-desktop
+          path: AutoClash-macos-universal-desktop.zip*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
