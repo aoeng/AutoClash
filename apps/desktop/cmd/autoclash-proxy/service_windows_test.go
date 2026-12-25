@@ -84,12 +84,17 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 	if first := os.Getenv("AUTOCLASH_SMOKE_TUN_URL"); first != "" {
 		transport := &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}
 		client := &http.Client{Transport: transport, Timeout: 9 * time.Second}
+		requested := time.Now()
 		response, err := client.Get(first)
 		if err != nil {
 			t.Errorf("HTTPS through active system routes: %v", err)
 		} else {
 			_ = response.Body.Close()
-			t.Logf("HTTPS through active system routes returned %s", response.Status)
+			if response.StatusCode < 200 || response.StatusCode >= 300 {
+				t.Errorf("HTTPS through active routes returned HTTP %d", response.StatusCode)
+			} else {
+				t.Logf("metric tun_https_headers_ms %d", time.Since(requested).Milliseconds())
+			}
 		}
 		transport.CloseIdleConnections()
 	}

@@ -167,15 +167,18 @@ void main() {
     final boundary = GlobalKey();
     if (output != null) {
       await tester.runAsync(() async {
-        for (final font in ['Segoe UI', 'MaterialIcons']) {
-          final path = font == 'Segoe UI'
-              ? Platform.environment['AUTOCLASH_CJK_FONT']!
-              : '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
-                    'material_fonts/MaterialIcons-Regular.otf';
-          final bytes = await File(path).readAsBytes();
-          await (FontLoader(font)
-                ..addFont(Future.value(bytes.buffer.asByteData())))
-              .load();
+        final text = await File(
+          Platform.environment['AUTOCLASH_CJK_FONT']!,
+        ).readAsBytes();
+        final icons = await File(
+          '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
+          'material_fonts/MaterialIcons-Regular.otf',
+        ).readAsBytes();
+        for (final font in ['Segoe UI', 'monospace', 'MaterialIcons']) {
+          final bytes = font == 'MaterialIcons' ? icons : text;
+          final loader = FontLoader(font);
+          loader.addFont(Future.value(bytes.buffer.asByteData()));
+          await loader.load();
         }
       });
     }
@@ -204,6 +207,7 @@ void main() {
         builder: (context, update) => RepaintBoundary(
           key: boundary,
           child: MaterialApp(
+            debugShowCheckedModeBanner: false,
             theme: buildLightTheme(),
             darkTheme: buildDarkTheme(),
             themeMode: theme,

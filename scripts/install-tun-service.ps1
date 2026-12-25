@@ -35,6 +35,26 @@ if ($Uninstall) {
 }
 
 $payload = @('autoclash-proxy.exe', 'mihomo.exe', 'wintun.dll', 'Wintun-LICENSE.txt')
+function Wait-AutoClashPayloadRelease {
+    # The SCM can report Stopped before Windows releases the process image.
+    # Check every destination before touching any file, including on rollback.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($part in $payload) {
+        $target = Join-Path $folder $part
+        if (!(Test-Path -LiteralPath $target)) { continue }
+        while ($true) {
+            try {
+                $handle = [IO.File]::Open($target, 'Open', 'Write', 'None')
+                $handle.Dispose()
+                break
+            } catch {
+                $code = $_.Exception.GetBaseException().HResult -band 0xffff
+                if ($code -notin 5,32,33,1224 -or $timer.ElapsedMilliseconds -ge 6000) { throw }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    }
+}
 foreach ($file in $payload) {
     if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) {
         throw "Missing $file. Run this script from the built Windows package."
@@ -83,6 +103,7 @@ try {
 
     if ($existing) { Stop-Service -Name $name }
     try {
+        Wait-AutoClashPayloadRelease
         foreach ($file in $payload) {
             $changed += $file
             Copy-Item -LiteralPath (Join-Path $stage $file) -Destination $folder -Force
@@ -102,6 +123,7 @@ try {
             & "$env:SystemRoot\System32\sc.exe" delete $name
             if ($LASTEXITCODE) { throw 'Unable to roll back the new service registration.' }
         }
+        if ($changed.Count) { Wait-AutoClashPayloadRelease }
         foreach ($file in $changed) {
             $old = Join-Path $stage "$file.old"
             $live = Join-Path $folder $file

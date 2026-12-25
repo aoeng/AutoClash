@@ -20,7 +20,7 @@
 主分支提交或手动选择 `main` 运行 [AutoClash packages](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 会增加两项隔离任务。查看运行摘要及保留 7 天的测试产物。无需在开发电脑安装、切换代理或提供订阅。测试任务无发布权限。
 
 - **Flutter interaction captures** 使用测试宿主和空订阅，切换主题、打开节点及订阅页，在窄屏打开规则和设置。产物 `flutter-ui-screenshots` 包含六张组件渲染图。字体使用固定版本的 [Noto Sans SC](https://github.com/google/fonts/tree/2894aab31764f10f29c421bdfd2340d3b382d384/ofl/notosanssc)，截图不能证明原生窗口或托盘表现。
-- **Isolated Windows integration** 只在独立的 GitHub 托管 Windows 机器中运行[验收脚本](../scripts/ci-windows-integration.ps1)。它会校验并安装同一工作流的 Windows 包、同版本覆盖安装、启动客户端、切换该机器的系统代理、安装及升级服务、短暂接管 TUN、检查 DNS 和断开恢复，最后移除服务和应用。请勿在个人电脑运行。测试仅使用合成订阅和受控应答器，公共订阅与外部节点测试保持关闭。
+- **Isolated Windows integration** 只在独立的 GitHub 托管 Windows 机器中运行[验收脚本](../scripts/ci-windows-integration.ps1)。它会校验并安装同一工作流的 Windows 包、同版本覆盖安装、启动客户端、切换该机器的系统代理、安装及升级服务、模拟文件延迟释放与超时恢复、短暂接管 TUN、检查 DNS 和断开恢复，最后移除服务和应用。请勿在个人电脑运行。订阅和代理使用受控应答器，公共订阅与外部节点测试保持关闭。TUN 开启后通过 HTTPS 读取本次提交在 GitHub 上的公开 README，验证直连出口。
 - `windows-integration` 包含 Markdown 和 JSON。测试跳过或缺少成功记录也计为失败。场景总耗时包含工具启动开销。单项数据区分界面消息循环就绪、10 秒空闲 CPU 与进程内存、模拟首轮、单节点 DPAPI 缓存恢复、本机 HTTPS、引擎候选复核与切换、TUN 路由就绪。每次使用新机器，单次数据仅供定位问题。
 
 不同版本升级、第三方节点质量、真实游戏 UDP、长时间运行、实际无线网络切换和个人电脑上的代理兼容性仍需专项验收。

@@ -39,7 +39,10 @@ function Invoke-Scenario([string]$Name, [scriptblock]$Test) {
     } catch {
         $status = 'FAIL'
         # Keep test fixtures, connection strings and runner paths out of artifacts.
-        Write-Host "::error::$Name failed at script line $($_.InvocationInfo.ScriptLineNumber) ($($_.Exception.GetType().Name))"
+        $source = Split-Path -Leaf $_.InvocationInfo.ScriptName
+        $base = $_.Exception.GetBaseException()
+        $code = $base.HResult -band 0xffff
+        Write-Host "::error::$Name failed in ${source}:$($_.InvocationInfo.ScriptLineNumber) ($($base.GetType().Name), code $code)"
     }
     $cases.Add([ordered]@{scenario=$Name; status=$status; ms=$clock.ElapsedMilliseconds})
     Write-Host "$status $Name"
@@ -117,17 +120,65 @@ try {
     }
     $env:AUTOCLASH_SMOKE_ENGINE = ''
     $serviceOwned = $true
-    Invoke-Scenario 'Service install, handshake and service upgrade' {
-        & $setup | Out-Null
+    Invoke-Scenario 'Service installation and handshake' {
         & $setup | Out-Null
     }
-    Invoke-Scenario 'Wintun, DNS, stop, reconnect and pipe disconnect' {
+    Invoke-Scenario 'Immediate service upgrade and handshake' {
+        & $setup | Out-Null
+    }
+    Invoke-Scenario 'Service upgrade with a delayed file release' {
+        # A reader allows the initial backup but prevents overwriting until
+        # 600 ms after the service stops. Only touch the VM's installed copy.
+        $ready = [Threading.ManualResetEventSlim]::new()
+        $path = Join-Path $env:ProgramFiles 'AutoClash Tun/Wintun-LICENSE.txt'
+        $reader = Start-ThreadJob -ArgumentList $path,$ready -ScriptBlock {
+            param($Path, $Ready)
+            $ErrorActionPreference = 'Stop'
+            $stream = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
+            try {
+                $service = Get-Service AutoClashTun
+                if ($service.Status -ne 'Running') { throw 'Service is not ready' }
+                $Ready.Set()
+                $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(12))
+                Start-Sleep -Milliseconds 600
+            } finally {
+                $stream.Dispose()
+            }
+        }
+        try {
+            if (!$ready.Wait(5000)) { throw 'Could not prepare shared file' }
+            & $setup | Out-Null
+            Wait-Job $reader -Timeout 15 | Out-Null
+            if ($reader.State -ne 'Completed') { throw 'Upgrade did not stop service under lock' }
+            if ((Get-Service AutoClashTun).Status -ne 'Running') { throw 'Service did not restart' }
+        } finally {
+            Remove-Job -Job $reader -Force
+            $ready.Dispose()
+        }
+    }
+    Invoke-Scenario 'Busy service file times out and restores original service' {
+        $path = Join-Path $env:ProgramFiles 'AutoClash Tun/Wintun-LICENSE.txt'
+        $stream = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        $blocked = $false
+        try {
+            try { & $setup | Out-Null } catch {
+                if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
+                $blocked = $true
+            }
+        } finally {
+            $stream.Dispose()
+        }
+        if (!$blocked -or (Get-Service AutoClashTun).Status -ne 'Running') { throw 'Busy-file rollback failed' }
+    }
+    Invoke-Scenario 'Wintun, DNS, GitHub HTTPS, stop, reconnect and pipe disconnect' {
         if ((Get-Service AutoClashTun).Status -ne 'Running') { throw 'Service not running' }
         $env:AUTOCLASH_SMOKE_TUN = '1'
+        $env:AUTOCLASH_SMOKE_TUN_URL = "https://raw.githubusercontent.com/aoeng/AutoClash/$env:GITHUB_SHA/README.md"
         Invoke-CheckedTests './cmd/autoclash-proxy' @('TestInstalledTunServiceSmoke')
     }
 } finally {
     $env:AUTOCLASH_SMOKE_TUN = ''
+    $env:AUTOCLASH_SMOKE_TUN_URL = ''
     $env:AUTOCLASH_SMOKE_ENGINE = ''
     Pop-Location
     Invoke-Scenario 'Remove runner service and confirm network cleanup' {
