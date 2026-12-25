@@ -51,7 +51,7 @@ type State struct {
 	Node        *selection.Candidate  `json:"node,omitempty"`
 	Manual      bool                  `json:"manual,omitempty"`
 	Measuring   bool                  `json:"measuring,omitempty"`
-	SystemProxy bool                `json:"system_proxy,omitempty"`
+	SystemProxy bool                  `json:"system_proxy,omitempty"`
 }
 
 // Summary keeps status polling independent of the size of the inventory.

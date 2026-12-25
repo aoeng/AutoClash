@@ -11,7 +11,7 @@
 | Android | 执行移动引擎测试，按 arm64-v8a、armeabi-v7a 和 x86_64 分包，检查版本、ELF 架构及原生库压缩方式，每个架构单独提供 APK 和摘要 | [本机签名](10-android.md)，验收授权、重连和分流 |
 | iOS、macOS | 构建共享引擎和未签名应用，检查内嵌 PacketTunnel 扩展 | 独立签名、授权配置和真机验收，不能直接安装或上架 |
 
-仅验证 Mac 时使用 [macOS universal](../.github/workflows/macos.yml)，可在 Actions 中手动运行。独立流程构建 Intel 与 Apple 芯片通用候选，验证数据包、Flutter 交互、扩展与可执行文件，保留未签名 ZIP 和 SHA-256 文件 14 天。验收边界见 [Mac 客户端](11-apple.md)。
+Mac 双模式客户端使用 [Mac desktop](../.github/workflows/macos-free.yml)，生成 [独立桌面版](17-macos-desktop.md) 通用 ZIP 和 SHA-256 文件，保留 14 天。构建使用本机临时签名。原有 [macOS universal](../.github/workflows/macos.yml) 用于验证 [Apple 扩展版](11-apple.md)。两个流程都可以在 Actions 中手动运行，不创建 Release。
 
 桌面候选保留 14 天，移动和 Apple 候选保留 7 天。推送与源码版本一致的标签（如 `v0.4.0+8`）会重新构建并创建桌面 Release 草稿。手动运行时可以选择已存在的版本标签并勾选 `draft`。只有草稿任务具有内容写权限。可给 `release-draft` 环境配置人工审核。未签名移动端和 Apple 候选不加入草稿。
 

@@ -1,5 +1,7 @@
 # macOS 和 iOS 的 Packet Tunnel 接入
 
+本文针对 Apple 扩展版。通过 GitHub 获取系统代理和 TUN 双模式客户端，请使用 [macOS 独立桌面版](17-macos-desktop.md)。
+
 阶段 7A 和 7D 共用 Swift 宿主和 Go 数据包引擎。macOS 在 GitHub Actions 上构建包含 Intel x86_64 与 Apple arm64 的通用应用。未链接引擎的版本会拒绝启用 VPN。Apple 签名、系统授权、实际路由和真机联网仍待验证。 [总开发计划](06-development-plan.md) · [平台技术边界](02-architecture.md)
 
 ## Mac 客户端

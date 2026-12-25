@@ -4,7 +4,7 @@
 
 ## 当前可用范围
 
-Flutter 正式入口只读取平台返回的状态。Linux 通过同目录助手与服务交换逐行 JSON。Android、macOS 和 iOS 通过 `autoclash/vpn` 发送命令，启动时查询现有会话，连接期间每 1.5 秒轮询。只有 `running` 或 `direct` 且 `tunnel=true` 才显示 VPN 已开启。授权、服务或引擎异常时显示失败，仍需通过系统确认网络状态。
+Flutter 正式入口只读取平台返回的状态。Linux 通过同目录助手与服务交换逐行 JSON。Android、macOS 和 iOS 通过 `autoclash/vpn` 发送命令，启动时查询现有会话，连接期间每 1.5 秒轮询。只有 `running` 或 `direct` 且 `tunnel=true` 才显示 VPN 已开启。[macOS 独立桌面版](17-macos-desktop.md) 在系统代理模式下要求 `system_proxy=true` 且 `tunnel=false`。授权、服务或引擎异常时显示失败，仍需通过系统确认网络状态。
 
 | 操作 | Linux | Android、macOS、iOS |
 | --- | --- | --- |

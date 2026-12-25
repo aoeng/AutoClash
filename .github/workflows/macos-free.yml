@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           gofmt -w engine.go mobile.go desktop_darwin.go cmd/autoclash-mac/*.go ../internal/portable/session.go
-          git diff -- '*.go' ../internal/portable/session.go
+          git diff --exit-code -- '*.go' ../internal/portable/session.go
           go test -timeout=3m -count=1 -tags=with_gvisor -v ./...
           go vet -tags=with_gvisor ./...
           go test -timeout=3m ../internal/portable

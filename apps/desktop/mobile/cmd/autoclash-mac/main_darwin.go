@@ -176,9 +176,8 @@ func (a *agent) run(ctx context.Context, input <-chan string, emit func(string) 
 			switch request.Action {
 			case "start":
 				if request.Mode != "tun" && request.Mode != "proxy" {
-					return
-				}
-				if !end() {
+					response = `{"state":"failed","message":"未知连接模式"}`
+				} else if !end() {
 					response = failed
 				} else {
 					begin(raw, request.Mode == "tun")

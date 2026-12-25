@@ -88,7 +88,10 @@ static BOOL tool(NSString *file, NSArray *arguments, NSString *expected) {
   if (![task launchAndReturnError:nil]) return NO;
   NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
   [task waitUntilExit];
-  if (task.terminationStatus != 0) return NO;
+  if (task.terminationStatus != 0) {
+    fprintf(stderr, "Network setup utility failed (%s, %d)\n", file.lastPathComponent.UTF8String, task.terminationStatus);
+    return NO;
+  }
   if (!expected) return YES;
   NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
   return [text containsString:[NSString stringWithFormat:@"interface: %@\n", expected]];
@@ -231,6 +234,7 @@ int main(int argc, const char *argv[]) {
         unsigned char input[3];
         if (recv(client, input, 3, MSG_WAITALL) != 3) break;
         char result = command(input[0], ((uint16_t)input[1] << 8) | input[2]);
+        if (result != 'Y') fprintf(stderr, "Network helper stage %u returned %c\n", input[0], result);
         if (result != 'Y' && !restore()) break;
         if (!reply(client, result, result == 'Y' && input[0] == 'T')) break;
       }
