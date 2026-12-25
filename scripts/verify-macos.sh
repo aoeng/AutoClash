@@ -22,5 +22,5 @@ for binary in "$app/Contents/MacOS/$(read_key "$info" CFBundleExecutable)" \
               "$app/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS" "${engine[0]}"; do
   test -f "$binary"
   xcrun lipo -info "$binary"
-  xcrun lipo -verify_arch arm64 x86_64 "$binary"
+  xcrun lipo "$binary" -verify_arch arm64 x86_64
 done
