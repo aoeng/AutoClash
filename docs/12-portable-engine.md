@@ -42,7 +42,7 @@ flutter analyze
 flutter test
 ```
 
-在 Linux 上，带 `with_gvisor` 的测试通过独立的 Unix 数据报套接字运行实际 Mihomo 引擎。[数据包测试](../apps/desktop/mobile/packet_linux_test.go) 关闭宿主借出的句柄后发送 DNS 查询，更新规则并重新查询，连续两轮核验返回的 Fake-IP 和停用后的描述符释放。测试不创建系统网卡或替换系统 DNS。
+在 Linux 和 macOS 上，带 `with_gvisor` 的测试通过独立的 Unix 数据报套接字运行实际 Mihomo 引擎。[数据包测试](../apps/desktop/mobile/packet_unix_test.go) 关闭宿主借出的句柄后发送 DNS 查询，更新规则并重新查询，连续两轮核验返回的 Fake-IP 和停用后的描述符释放。macOS 还验证 Darwin 四字节地址族头。测试不创建系统网卡或替换系统 DNS。
 
 移动子模块通过 `replace autoclash/apps/desktop => ..` 引用本地代码。Go 1.27.4 在单独检查子模块时会为这个本地路径查找不存在的 ziphash。本次将 `apps/desktop` 和 `apps/desktop/mobile` 都声明为临时 Go 工作区的主模块，在该工作区执行 `go mod verify` 通过。临时工作区不随项目发布。
 

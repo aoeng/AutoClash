@@ -1,0 +1,96 @@
+name: macOS universal
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native packets (${{ matrix.cpu }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            cpu: arm64
+          - runner: macos-26-intel
+            cpu: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/mobile/go.mod
+          cache-dependency-path: apps/desktop/mobile/go.sum
+      - name: Test the native engine without creating a system VPN
+        working-directory: apps/desktop/mobile
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.cpu }}"
+          gofmt -w packet_unix_test.go
+          git diff --exit-code -- packet_unix_test.go
+          go test -timeout=3m -count=1 -tags=with_gvisor -v ./...
+          go vet -tags=with_gvisor ./...
+
+  universal:
+    name: Build macOS universal
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/mobile/go.mod
+          cache-dependency-path: apps/desktop/mobile/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - name: Configure Flutter and Xcode
+        working-directory: apps/client
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build macos --release --config-only
+          xcodebuild -version
+      - name: Bind both macOS architectures
+        run: |
+          set -euo pipefail
+          version="$(cd apps/desktop/mobile && go list -m -f '{{.Version}}' golang.org/x/mobile)"
+          go install "golang.org/x/mobile/cmd/gomobile@$version"
+          go install "golang.org/x/mobile/cmd/gobind@$version"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          bash apps/client/ios/AppleVPN/build-engine.sh macos
+      - name: Build unsigned application with PacketTunnel
+        working-directory: apps/client
+        run: |
+          set -euo pipefail
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac" \
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" build
+      - name: Verify executable architectures and extension identity
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app"
+          bash scripts/verify-macos.sh "$app"
+          out=AutoClash-macos-universal-unsigned.zip
+          ditto -c -k --keepParent "$app" "$out"
+          shasum -a 256 "$out" > "$out.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal-unsigned
+          path: AutoClash-macos-universal-unsigned.zip*
+          if-no-files-found: error
+          retention-days: 14

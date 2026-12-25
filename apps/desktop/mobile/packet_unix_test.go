@@ -1,4 +1,4 @@
-//go:build linux && !android && with_gvisor
+//go:build ((linux && !android) || (darwin && !ios)) && with_gvisor
 
 package mobile
 
@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net/netip"
+	"runtime"
 	"testing"
 
 	"autoclash/apps/desktop/internal/portable"
@@ -24,7 +25,11 @@ func TestPacketEngineRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer unix.Close(pair[0])
-			raw := Start(int64(pair[1]), home, `{"action":"start","rules":[{"domain":"example.org","kind":"subtree"}]}`, testProtector(false))
+			var protector Protector = testProtector(false)
+			if runtime.GOOS == "darwin" {
+				protector = nil
+			}
+			raw := Start(int64(pair[1]), home, `{"action":"start","rules":[{"domain":"example.org","kind":"subtree"}]}`, protector)
 			unix.Close(pair[1])
 			defer Stop()
 			var state portable.State
@@ -88,6 +93,14 @@ func sendQuery(t *testing.T, fd int, ipv6 bool) {
 		binary.BigEndian.PutUint16(header[10:], checksum(header))
 	}
 	packet := append(header, udp...)
+	family := uint32(unix.AF_INET)
+	if ipv6 {
+		family = unix.AF_INET6
+	}
+	if runtime.GOOS == "darwin" {
+		// PacketTunnelProvider sends a big-endian address family before each IP datagram.
+		packet = append(binary.BigEndian.AppendUint32(nil, family), packet...)
+	}
 	if _, err := unix.Write(fd, packet); err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +108,15 @@ func sendQuery(t *testing.T, fd int, ipv6 bool) {
 	if err != nil || n != 1 {
 		t.Fatal("DNS packet timed out")
 	}
-	var reply [1500]byte
-	n, err = unix.Read(fd, reply[:])
+	var storage [1504]byte
+	reply := storage[:]
+	n, err = unix.Read(fd, reply)
+	if runtime.GOOS == "darwin" {
+		if err != nil || n < 4 || binary.BigEndian.Uint32(reply[:4]) != family {
+			t.Fatal("incorrect Darwin address family")
+		}
+		reply, n = reply[4:], n-4
+	}
 	payload := reply[len(header):]
 	if err != nil || n < len(header)+28 || reply[0]>>4 != header[0]>>4 || reply[protocol] != 17 || binary.BigEndian.Uint16(payload) != 53 ||
 		binary.BigEndian.Uint16(payload[8:]) != 0x1234 || payload[10]&0x80 == 0 || binary.BigEndian.Uint16(payload[14:]) != 1 {
