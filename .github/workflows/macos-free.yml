@@ -1,0 +1,50 @@
+name: Mac desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/macos-free]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: System proxy and utun (${{ matrix.cpu }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            cpu: arm64
+          - runner: macos-26-intel
+            cpu: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the isolated network helper
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.cpu }}"
+          clang -fobjc-arc -Wall -mmacosx-version-min=13.0 -framework Foundation -framework SystemConfiguration \
+            apps/client/macos/NetworkHelper/main.m -o "$RUNNER_TEMP/AutoClashNetwork"
+          codesign --force --sign - "$RUNNER_TEMP/AutoClashNetwork"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/mobile/go.mod
+          cache-dependency-path: apps/desktop/mobile/go.sum
+      - name: Verify both modes on a disposable Mac
+        working-directory: apps/desktop/mobile
+        env:
+          AUTOCLASH_TEST_NETWORK: '1'
+          AUTOCLASH_TEST_HELPER: ${{ runner.temp }}/AutoClashNetwork
+        run: |
+          set -euo pipefail
+          gofmt -w engine.go mobile.go desktop_darwin.go cmd/autoclash-mac/*.go ../internal/portable/session.go
+          git diff -- '*.go' ../internal/portable/session.go
+          go test -timeout=3m -count=1 -tags=with_gvisor -v ./...
+          go vet -tags=with_gvisor ./...
+          go test -timeout=3m ../internal/portable
+          go vet ../internal/portable

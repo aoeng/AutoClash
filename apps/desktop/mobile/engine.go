@@ -62,12 +62,25 @@ func engineConfig(rules []routing.Rule, outbounds []core.Outbound) (*config.Conf
 	return cfg, nil
 }
 
-func openEngine(fd int64, home string, network *network, rules []routing.Rule) bool {
+func openEngine(fd int64, port int, home string, network *network, rules []routing.Rule) bool {
 	log.SetLevel(log.SILENT)
 	C.SetHomeDir(home)
 	cfg, err := engineConfig(rules, nil)
 	if err != nil {
 		return false
+	}
+	if port != 0 {
+		cfg.General.AllowLan = false
+		cfg.General.BindAddress = "127.0.0.1"
+		cfg.General.MixedPort = port
+		cfg.DNS.Enable = false
+		activeNetwork.Store(network)
+		executor.ApplyConfig(cfg, true)
+		if listener.GetPorts().MixedPort != port {
+			closeEngine()
+			return false
+		}
+		return true
 	}
 	owned, err := borrow(fd)
 	if err != nil {
@@ -91,6 +104,9 @@ func closeEngine() {
 	// Shutdown alone leaves LastTunConf enabled. A reused fd would make
 	// ReCreateTun skip the next listener after a network change.
 	listener.ReCreateTun(LC.Tun{}, tunnel.Tunnel)
+	if listener.GetPorts().MixedPort != 0 {
+		listener.ReCreateMixed(0, tunnel.Tunnel)
+	}
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool { _ = c.Close(); return true })
 	executor.Shutdown()
 	tunnel.UpdateProxies(nil, nil)

@@ -80,6 +80,10 @@ func failed() string {
 // Start takes a borrowed descriptor. It returns only after Mihomo has
 // accepted the tunnel. Fetching and probing are asynchronous, initially DIRECT.
 func Start(fd int64, home, request string, protector Protector) string {
+	return start(fd, 0, home, request, protector)
+}
+
+func start(fd int64, port int, home, request string, protector Protector) string {
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
 	stopLocked()
@@ -89,10 +93,10 @@ func Start(fd int64, home, request string, protector Protector) string {
 	}
 	rules, ok := portable.ParseRules(req.Rules)
 	n := &network{protector: protector}
-	if !ok || !openEngine(fd, home, n, rules) {
+	if !ok || !openEngine(fd, port, home, n, rules) {
 		return failed()
 	}
-	c := &connection{network: n, networkID: rand.Text(), sources: req.Sources, history: probe.NewHistory(10), state: portable.State{State: "direct", Tunnel: true}}
+	c := &connection{network: n, networkID: rand.Text(), sources: req.Sources, history: probe.NewHistory(10), state: portable.State{State: "direct", Tunnel: port == 0, SystemProxy: port != 0}}
 	current = c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -254,7 +258,7 @@ func (c *connection) acceptFirst(ctx context.Context, n selection.Candidate, fie
 	if !replaceNodes([]core.Outbound{{Name: n.ID, Fields: fields}}, n.ID) {
 		return
 	}
-	c.state = portable.State{State: "running", Tunnel: true, Measuring: true, Node: &n, Nodes: []selection.Candidate{n}, Version: rand.Text()}
+	c.state = portable.State{State: "running", Tunnel: !c.state.SystemProxy, SystemProxy: c.state.SystemProxy, Measuring: true, Node: &n, Nodes: []selection.Candidate{n}, Version: rand.Text()}
 	c.best = n.ID
 }
 
@@ -288,5 +292,7 @@ func (c *connection) finishRound(ctx context.Context, err error, result session.
 		best = ""
 	}
 	next.Version = rand.Text()
+	next.SystemProxy = c.state.SystemProxy
+	next.Tunnel = !next.SystemProxy
 	c.history, c.state, c.best = history, next, best
 }

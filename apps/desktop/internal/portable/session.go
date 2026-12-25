@@ -41,16 +41,17 @@ type Command struct {
 }
 
 type State struct {
-	Version   string                `json:"nodes_version,omitempty"`
-	Count     int                   `json:"node_count,omitempty"`
-	Offset    *int                  `json:"offset,omitempty"`
-	State     string                `json:"state"`
-	Message   string                `json:"message,omitempty"`
-	Tunnel    bool                  `json:"tunnel"`
-	Nodes     []selection.Candidate `json:"nodes,omitempty"`
-	Node      *selection.Candidate  `json:"node,omitempty"`
-	Manual    bool                  `json:"manual,omitempty"`
-	Measuring bool                  `json:"measuring,omitempty"`
+	Version     string                `json:"nodes_version,omitempty"`
+	Count       int                   `json:"node_count,omitempty"`
+	Offset      *int                  `json:"offset,omitempty"`
+	State       string                `json:"state"`
+	Message     string                `json:"message,omitempty"`
+	Tunnel      bool                  `json:"tunnel"`
+	Nodes       []selection.Candidate `json:"nodes,omitempty"`
+	Node        *selection.Candidate  `json:"node,omitempty"`
+	Manual      bool                  `json:"manual,omitempty"`
+	Measuring   bool                  `json:"measuring,omitempty"`
+	SystemProxy bool                `json:"system_proxy,omitempty"`
 }
 
 // Summary keeps status polling independent of the size of the inventory.
