@@ -140,6 +140,48 @@ func TestLatencyFirstOnlyVerifiedGroups(t *testing.T) {
 	}
 }
 
+func TestGameGroupRequiresRecentStableUDP(t *testing.T) {
+	now := time.Now()
+	snapshot := &recoverySnapshot{Network: "wifi"}
+	source := session.SourceNodes{SourceID: "fixture"}
+	var out []core.Outbound
+	for i, sample := range []udpMeasurement{
+		{Received: 1, Latency: 5},
+		{Received: 2, Latency: 10},
+		{Received: 3, Latency: 15, Jitter: 50},
+		{Received: 3, Latency: 30, Jitter: 2},
+	} {
+		fields := map[string]any{"type": "trojan", "server": "node.example.org", "port": 440 + i, "password": newRequestID()}
+		node, ok := subscription.RestoreRuntimeNode("fixture", fields)
+		if !ok {
+			t.Fatal("invalid fixture")
+		}
+		source.Nodes = append(source.Nodes, node.Node)
+		out = append(out, core.Outbound{Name: node.Node.Fingerprint, Fields: fields})
+		snapshot.Nodes = append(snapshot.Nodes, recoveryNode{
+			Name: "fixture", SourceIDs: []string{source.SourceID}, Fields: fields,
+			HTTPS: &recoveryHTTPS{At: now, Latency: 5 + i, SuccessRate: 1, UDP: &sample, UDPAt: now},
+		})
+	}
+	rules := []routing.Rule{{Group: routing.GroupGame, Network: "udp"}}
+	choose := func() groupState {
+		return planGroups(snapshot, []session.SourceNodes{source}, out, rules, "round", "", now, false).states[1]
+	}
+	if game := choose(); len(game.Nodes) != 3 || nodeChoice(game) != out[3].Name {
+		t.Fatal("game group ignored loss, latency or jitter")
+	}
+	snapshot.Nodes[3].HTTPS.UDPAt = now.Add(-2 * time.Hour)
+	if game := choose(); len(game.Nodes) != 2 || nodeChoice(game) != out[2].Name {
+		t.Fatal("stale UDP sample retained priority")
+	}
+	for i := range snapshot.Nodes {
+		snapshot.Nodes[i].HTTPS.UDP.Received = 1
+	}
+	if nodeChoice(choose()) != "DIRECT" {
+		t.Fatal("unusable UDP group did not revert to direct")
+	}
+}
+
 func TestBackgroundChallengerRespectsManualSelectionAndHold(t *testing.T) {
 	now := time.Now()
 	a := newAdaptive(command{}, nil, nil, "wifi", nil, groupPlan{}, now)

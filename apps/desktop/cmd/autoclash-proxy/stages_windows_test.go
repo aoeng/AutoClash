@@ -3,7 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +50,48 @@ func TestStatusDeltaAndReset(t *testing.T) {
 		t.Fatal("reused list from stopped session")
 	}
 }
+func TestWeakSubscriptionRecovery(t *testing.T) {
+	var stall atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stall.Load() {
+			<-r.Context().Done()
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"snapshot"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"snapshot"`)
+		_, _ = w.Write([]byte("trojan://sample@node.example.org:443#fixture"))
+	}))
+	defer server.Close()
+	options := subscription.FetchOptions{
+		Transport: server.Client().Transport,
+		LookupHost: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		},
+	}
+	src := source{ID: "fixture", URL: server.URL}
+	first := fetchInventory(t.Context(), src, sourceInventory{}, options)
+	if len(first.nodes) != 1 || first.validators.ETag == "" {
+		t.Fatal("missing initial subscription")
+	}
+	stall.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	failed := fetchInventory(ctx, src, first, options)
+	cancel()
+	if failed.reason != "timeout" || len(failed.nodes) != 1 || failed.validators != first.validators ||
+		!failed.updated.Equal(first.updated) || failed.next.Sub(failed.failed) != failedRefreshInterval {
+		t.Fatal("timeout failed to preserve the previous subscription or apply backoff")
+	}
+	stall.Store(false)
+	recovered := fetchInventory(t.Context(), src, failed, options)
+	if recovered.failures != 0 || recovered.reason != "" || len(recovered.nodes) != 1 ||
+		recovered.nodes[0].Node.Fingerprint != first.nodes[0].Node.Fingerprint {
+		t.Fatal("subscription did not recover after the stall")
+	}
+}
+
 func TestSourceBackoffAndQuality(t *testing.T) {
 	now := time.Now()
 	var item sourceInventory

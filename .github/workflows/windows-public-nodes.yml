@@ -1,0 +1,60 @@
+name: Public node sample
+on:
+  workflow_dispatch:
+    inputs:
+      public:
+        description: Probe up to 12 nodes from bundled public subscriptions (no personal traffic)
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  sample:
+    if: inputs.public && github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache: false
+      - name: Prepare verified standalone engine
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 -RuntimeOnly
+      - name: Collect only aggregate HTTPS and UDP results
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          AUTOCLASH_SAMPLE_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
+        run: |
+          $result = @(& go test -v -count=1 -timeout=4m -run '^TestCloudPublicNodeSample$' ./cmd/autoclash-proxy 2>&1)
+          $code = $LASTEXITCODE
+          $metrics = [ordered]@{}
+          foreach ($line in $result) {
+            if ($line -match 'metric ([a-z_]+) ([0-9]+)$') {
+              $metrics[$Matches[1]] = [long]$Matches[2]
+              Write-Host $Matches[0]
+            }
+            if ($line -match '(live_nodes_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
+          }
+          $metrics | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/public.json"
+          @(
+            '### Public sample (anonymous probes from a GitHub runner)'
+            '| Metric | Observed |'
+            '| --- | ---: |'
+            foreach ($key in $metrics.Keys) { "| $key | $($metrics[$key]) |" }
+          ) | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($code -or !($result -match '^--- PASS: TestCloudPublicNodeSample ')) { throw 'Sample unavailable. See aggregate results.' }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-sample
+          path: ${{ runner.temp }}/public.json
+          if-no-files-found: error
+          retention-days: 7

@@ -78,6 +78,9 @@ try {
     Invoke-Scenario 'Controlled HTTPS subscription, deduplication, 503 and recovery' {
         Invoke-CheckedTests './internal/subscription' @('TestControlledHTTPSRefresh')
     }
+    Invoke-Scenario 'Stalled HTTPS refresh, snapshot retention, backoff and recovery' {
+        Invoke-CheckedTests './cmd/autoclash-proxy' @('TestWeakSubscriptionRecovery','TestSourceBackoffAndQuality')
+    }
     Invoke-Scenario 'Cold scan, cache, network change, retry and rollback' {
         Invoke-CheckedTests './cmd/autoclash-proxy' @(
             'TestFirstScanDropsUnfinishedProbes','TestFirstScanBudgetAndCachedBypass','TestRecoveryBridge',
@@ -127,6 +130,9 @@ try {
     $env:AUTOCLASH_SMOKE_ENGINE = Join-Path $install 'mihomo.exe'
     Invoke-Scenario 'Mihomo direct, proxy, game, download and primary failure' {
         Invoke-CheckedTests './cmd/autoclash-proxy' @('TestMihomoRoutingSmoke')
+    }
+    Invoke-Scenario 'Game UDP selector, delayed datagrams, jitter, loss, outage and recovery' {
+        Invoke-CheckedTests './cmd/autoclash-proxy' @('TestGameUDPWeakLink','TestGameGroupRequiresRecentStableUDP')
     }
     Invoke-Scenario 'Windows system proxy, HTTPS, stop and engine crash' {
         Invoke-CheckedTests './cmd/autoclash-proxy' @('TestWindowsSystemProxySmoke')
