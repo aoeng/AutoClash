@@ -66,8 +66,10 @@ jobs:
         shell: pwsh
         run: |
           $files = @(git ls-files 'cmd/autoclash-proxy/*windows_test.go' 'internal/subscription/fetch_test.go')
-          $unformatted = @(gofmt -l $files)
-          if ($LASTEXITCODE -or $unformatted) { throw "Check gofmt: $unformatted" }
+          # Windows checks out CRLF. Compare normalized lines without hiding indentation errors.
+          gofmt -w $files
+          if ($LASTEXITCODE) { throw 'gofmt failed' }
+          git diff --exit-code --ignore-cr-at-eol -- $files
       - run: go test ./...
         working-directory: apps/desktop
       - run: go vet ./...
