@@ -7,10 +7,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   native:
     name: Native packets (${{ matrix.cpu }})
@@ -18,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-latest
             cpu: arm64
           - runner: macos-26-intel
             cpu: x86_64
@@ -122,6 +118,9 @@ jobs:
           out=AutoClash-macos-universal-unsigned.zip
           ditto -c -k --keepParent "$app" "$out"
           shasum -a 256 "$out" > "$out.sha256"
+      - name: Launch an isolated copy and verify a visible window
+        timeout-minutes: 3
+        run: bash scripts/ci-macos-window.sh "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-universal-unsigned

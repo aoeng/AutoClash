@@ -7,6 +7,7 @@ import '../../../app/client_page.dart';
 import '../../home/application/windows_host.dart';
 import '../../home/application/windows_proxy_controller.dart';
 import '../application/android_updates.dart';
+import '../application/mac_settings.dart';
 import '../application/windows_maintenance.dart';
 import 'diagnostics_page.dart';
 import 'maintenance_page.dart';
@@ -28,6 +29,35 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   bool? _loginStartup;
   bool _savingLogin = false;
+  bool _removing = false;
+
+  Future<void> _removeProfile(MacSettings settings) async {
+    if (_removing) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('移除 AutoClash VPN 配置？'),
+        content: const Text('将断开连接并关闭启动时自动连接。订阅和规则会保留，下次连接需要重新授权。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('移除'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _removing = true);
+    if (settings.autoConnect) settings.setAutoConnect(false);
+    final removed = await settings.revoke();
+    if (!mounted) return;
+    setState(() => _removing = false);
+    settings.notice(removed ? '已移除 VPN 配置' : '未能确认移除，请检查系统 VPN 设置');
+  }
 
   Future<void> _syncLogin([bool? enabled]) async {
     if (_savingLogin) return;
@@ -190,6 +220,42 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: const Text('安装更新'),
                   ),
               ],
+            ),
+          ],
+          if (MacSettingsScope.of(context) case final mac?) ...[
+            const SizedBox(height: 24),
+            const SectionTitle('启动'),
+            if (mac.login case final login?) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.power_settings_new, size: 20),
+                title: const Text('登录时启动'),
+                value: login,
+                onChanged: mac.busy ? null : mac.syncLogin,
+              ),
+              const Divider(),
+            ],
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.visibility_off_outlined, size: 20),
+              title: const Text('静默启动'),
+              value: mac.silentStart,
+              onChanged: mac.available ? mac.setSilentStart : null,
+            ),
+            const Divider(),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.bolt_outlined, size: 20),
+              title: const Text('启动时自动连接'),
+              value: mac.autoConnect,
+              onChanged: mac.available && !_removing ? mac.setAutoConnect : null,
+            ),
+            const SizedBox(height: 24),
+            const SectionTitle('系统'),
+            _Setting(
+              icon: Icons.vpn_key_off_outlined,
+              title: '移除 VPN 配置',
+              onTap: _removing ? null : () => _removeProfile(mac),
             ),
           ],
           if (windows != null) ...[

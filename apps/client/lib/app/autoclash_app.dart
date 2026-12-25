@@ -19,6 +19,7 @@ import '../features/subscriptions/application/subscriptions_controller.dart';
 import '../features/subscriptions/domain/subscription_source.dart';
 import '../features/settings/application/android_update_host.dart';
 import '../features/settings/application/android_updates.dart';
+import '../features/settings/application/mac_settings.dart';
 import '../features/settings/application/windows_maintenance.dart';
 import 'app_theme.dart';
 import '../features/home/domain/node_policy.dart';
@@ -56,8 +57,8 @@ class _AutoClashAppState extends State<AutoClashApp> {
   List<Object?>? _wake;
   String _pendingAction = '';
   bool _saveFailed = false;
-  static const _mac = MethodChannel('autoclash/mac');
-  bool _macSettingsAvailable = false;
+  static const _mac = MacSettings.channel;
+  MacSettings? _macSettings;
   VpnPhase? _lastMacPhase;
   late final _writer = PreferenceWriter(_writePreferences, () {
     _saveFailed = true;
@@ -91,13 +92,14 @@ class _AutoClashAppState extends State<AutoClashApp> {
 
   Future<void> _loadMac() async {
     Payload prefs = const {};
+    var available = false;
     try {
       final raw = await _mac
           .invokeMethod<String>('readPreferences')
           .timeout(const Duration(seconds: 8));
       if (raw != null) {
         prefs = jsonDecode(raw) as Payload;
-        _macSettingsAvailable = true;
+        available = true;
       }
     } on Object {
       // Never overwrite a temporarily unavailable keychain with defaults.
@@ -105,6 +107,16 @@ class _AutoClashAppState extends State<AutoClashApp> {
     if (!mounted) return;
     final ids = prefs['public_ids'];
     final enabled = ids is List ? ids.whereType<String>().toSet() : <String>{};
+    final settings = MacSettings(
+      available: available,
+      silentStart: prefs['silent_start'] == true,
+      autoConnect: prefs['auto_connect'] == true,
+      onChanged: _savePreferences,
+      revoke: () => _native!.revoke(),
+      notice: _notice,
+    );
+    _macSettings = settings;
+    unawaited(settings.syncLogin());
     setState(() {
       _configure(prefs, [
         for (final source in widget.bundledSources)
@@ -116,7 +128,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
     _subscriptions.addListener(_savePreferences);
     _native!.addListener(_syncMacMenu);
     _syncMacMenu();
-    if (!_macSettingsAvailable) {
+    if (!available) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _notice('无法读取钥匙串，本次更改仅在当前会话有效');
       });
@@ -139,7 +151,9 @@ class _AutoClashAppState extends State<AutoClashApp> {
     final phase = _native!.snapshot.phase;
     if (phase == _lastMacPhase) return;
     _lastMacPhase = phase;
-    unawaited(_mac.invokeMethod<void>('state', phase.name).catchError((Object _) {}));
+    unawaited(
+      _mac.invokeMethod<void>('state', phase.name).catchError((Object _) {}),
+    );
   }
 
   Future<void> _loadWindows() async {
@@ -248,6 +262,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
       _native = NativeVpnController(
         rules: _rules,
         subscriptions: _subscriptions,
+        autoConnect: _macSettings?.autoConnect ?? false,
         host: Platform.isLinux
             ? LinuxVpnTransport()
             : const PlatformVpnTransport(),
@@ -420,6 +435,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
     _androidUpdates?.dispose();
     if (_windowsProxy != null) _tray.setMethodCallHandler(null);
     if (Platform.isMacOS) _mac.setMethodCallHandler(null);
+    _macSettings?.dispose();
     _native?.dispose();
     _windowsProxy?.dispose();
     if (_configured) {
@@ -455,6 +471,9 @@ class _AutoClashAppState extends State<AutoClashApp> {
     );
     if (_androidUpdates case final updates?) {
       return AndroidUpdateScope(controller: updates, child: app);
+    }
+    if (_macSettings case final settings?) {
+      return MacSettingsScope(controller: settings, child: app);
     }
     final maintenance = _maintenance;
     return maintenance == null
@@ -561,6 +580,10 @@ class _AutoClashAppState extends State<AutoClashApp> {
   }
 
   Payload _preferences() => {
+    if (_macSettings case final settings?) ...{
+      'silent_start': settings.silentStart,
+      'auto_connect': settings.autoConnect,
+    },
     'public_ids': [
       for (final s in _subscriptions.sources)
         if (!s.isManual && s.enabled) s.id,
@@ -625,7 +648,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
 
   void _savePreferences() {
     if (Platform.isMacOS) {
-      if (!_macSettingsAvailable) return;
+      if (_macSettings?.available != true) return;
       _writer.schedule(_preferences());
       // The system can terminate the application without opening the menu.
       unawaited(_writer.flush());

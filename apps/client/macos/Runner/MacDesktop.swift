@@ -1,6 +1,7 @@
 import Cocoa
 import FlutterMacOS
 import Security
+import ServiceManagement
 
 // Use the signed app's keychain domain. A failed read must not turn into a
 // write of the default settings, and subscription URLs never go in defaults.
@@ -48,6 +49,7 @@ final class MacDesktop: NSObject {
   private let connection = NSMenuItem(title: "连接", action: #selector(toggle), keyEquivalent: "")
   private let label = NSMenuItem(title: "AutoClash", action: nil, keyEquivalent: "")
   private var connected = false
+  private var awaitingLaunch = true
 
   init(window: NSWindow, messenger: FlutterBinaryMessenger) {
     self.window = window
@@ -67,13 +69,37 @@ final class MacDesktop: NSObject {
     menu.addItem(withTitle: "退出客户端", action: #selector(quit), keyEquivalent: "").target = self
     item.menu = menu
     update("connecting")
+    // Keep an inaccessible keychain from stranding the UI at launch.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+      self?.finishLaunch(silent: false)
+    }
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { reply(nil); return }
       switch call.method {
       case "readPreferences":
-        self.storage.async {
+        self.storage.async { [weak self] in
           let value = MacSettings.read()
-          DispatchQueue.main.async { reply(value) }
+          let silent = value.flatMap { TunnelWire.object(Data($0.utf8)) }?["silent_start"] as? Bool
+          DispatchQueue.main.async {
+            self?.finishLaunch(silent: silent == true)
+            reply(value)
+          }
+        }
+      case "loginItem":
+        guard #available(macOS 13.0, *) else { reply(nil); return }
+        let service = SMAppService.mainApp
+        do {
+          if let enable = call.arguments as? Bool {
+            if enable && service.status == .notRegistered { try service.register() }
+            if !enable && service.status != .notRegistered { try service.unregister() }
+          }
+          switch service.status {
+          case .enabled: reply("on")
+          case .requiresApproval: reply("approval")
+          default: reply("off")
+          }
+        } catch {
+          reply(FlutterError(code: "login", message: nil, details: nil))
         }
       case "writePreferences":
         guard let raw = call.arguments as? String else { reply(false); return }
@@ -88,6 +114,12 @@ final class MacDesktop: NSObject {
         reply(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  private func finishLaunch(silent: Bool) {
+    guard awaitingLaunch else { return }
+    awaitingLaunch = false
+    if !silent { window?.makeKeyAndOrderFront(nil) }
   }
 
   private func update(_ phase: String) {
@@ -110,6 +142,7 @@ final class MacDesktop: NSObject {
   }
 
   @objc private func showWindow() {
+    awaitingLaunch = false
     NSApp.activate(ignoringOtherApps: true)
     window?.makeKeyAndOrderFront(nil)
   }

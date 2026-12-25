@@ -15,6 +15,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     required this.rules,
     required this.subscriptions,
     required this.host,
+    bool autoConnect = false,
   }) {
     _sources = _enabledSources();
     rules.addListener(_rulesChanged);
@@ -28,7 +29,9 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
         }
       },
     );
-    if (host.pollsStatus) unawaited(refresh());
+    if (host.pollsStatus) {
+      unawaited(_send(null, startIfStopped: autoConnect));
+    }
   }
 
   final RulesController rules;
@@ -170,6 +173,15 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     unawaited(_send({'action': 'stop'}));
   }
 
+  Future<bool> revoke() async {
+    if (_disposed || _stopping) return false;
+    _stopping = true;
+    _restart = false;
+    _publish(const VpnSnapshot(phase: VpnPhase.connecting));
+    await _send({'action': 'revoke'});
+    return !_disposed && snapshot.phase == VpnPhase.stopped;
+  }
+
   void _sourcesChanged() {
     final sources = _enabledSources();
     if (mapEquals(sources, _sources)) return;
@@ -209,7 +221,10 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     if (!_disposed && host.pollsStatus) await _send(null);
   }
 
-  Future<void> _send(Map<String, Object?>? command) async {
+  Future<void> _send(
+    Map<String, Object?>? command, {
+    bool startIfStopped = false,
+  }) async {
     final revision = ++_revision;
     _poll?.cancel();
     try {
@@ -225,6 +240,13 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
               );
       if (_disposed || revision != _revision) return;
       if (response != null) _receive(response);
+      if (startIfStopped &&
+          response != null &&
+          revision == _revision &&
+          !_disposed &&
+          snapshot.phase == VpnPhase.stopped) {
+        _start();
+      }
     } on Object {
       if (!_disposed && revision == _revision) _failure();
     }
