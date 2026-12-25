@@ -12,9 +12,11 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var updates: AndroidUpdates? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        updates = AndroidUpdates(this, flutterEngine.dartExecutor.binaryMessenger)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "autoclash/vpn").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -27,6 +29,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        updates?.close()
+        updates = null
         channel?.setMethodCallHandler(null)
         channel = null
         super.cleanUpFlutterEngine(flutterEngine)

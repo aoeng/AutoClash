@@ -17,6 +17,14 @@ def check_apk(apk, abi, identity, aapt):
     info = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
     if not info.startswith(identity) or "application-debuggable" in info:
         raise ValueError(f"{apk}: incorrect app identity, build or release mode")
+    if "android.permission.REQUEST_INSTALL_PACKAGES" not in info:
+        raise ValueError(f"{apk}: missing Android update permission")
+    manifest = subprocess.check_output(
+        [aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], text=True
+    )
+    for required in ("dev.autoclash.autoclash.updates", "UpdateFileProvider", "android.support.FILE_PROVIDER_PATHS"):
+        if required not in manifest:
+            raise ValueError(f"{apk}: missing update provider metadata: {required}")
     with ZipFile(apk) as archive:
         libraries = [f for f in archive.infolist() if f.filename.startswith("lib/") and not f.is_dir()]
         if {f.filename.split("/")[1] for f in libraries} != {abi}:

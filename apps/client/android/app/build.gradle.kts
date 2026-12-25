@@ -54,6 +54,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.15.0")
     if (mobileBridge.isFile) implementation(files(mobileBridge))
 }
 

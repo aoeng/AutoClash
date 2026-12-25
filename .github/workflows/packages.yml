@@ -67,6 +67,9 @@ jobs:
         working-directory: apps/desktop
       - run: flutter pub get --enforce-lockfile
         working-directory: apps/client
+      - name: Inspect Flutter formatting without rewriting build inputs
+        run: dart format --output=none lib test
+        working-directory: apps/client
       - run: flutter analyze
         working-directory: apps/client
       - run: flutter test

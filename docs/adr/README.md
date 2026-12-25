@@ -9,5 +9,6 @@
 | [ADR-0005](0005-runtime-credential-transport.md) | 预览节点与运行期凭证载体分离，凭证仅内存/密钥库流转 | 已采纳 |
 | [ADR-0006](0006-grouped-routing-and-user-cache.md) | 初始化、快速开启、三个节点组和 Windows DPAPI 用户快照 | 已采纳，待实现 |
 | [ADR-0007](0007-portable-settings-and-updates.md) | 可迁移设置、受信更新源与当前用户安装边界 | 已采纳 |
+| [ADR-0008](0008-android-updates.md) | Android 分架构更新和用户确认安装 | 已采纳，待真机验证 |
 
 改变明确的产品约束或关键技术边界时，建立新的编号记录并说明迁移影响。不要覆盖历史决策。

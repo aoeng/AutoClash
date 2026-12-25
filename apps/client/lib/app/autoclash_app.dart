@@ -17,6 +17,8 @@ import '../features/rules/application/preview_rules.dart';
 import '../features/rules/domain/proxy_domain_rule.dart';
 import '../features/subscriptions/application/subscriptions_controller.dart';
 import '../features/subscriptions/domain/subscription_source.dart';
+import '../features/settings/application/android_update_host.dart';
+import '../features/settings/application/android_updates.dart';
 import '../features/settings/application/windows_maintenance.dart';
 import 'app_theme.dart';
 import '../features/home/domain/node_policy.dart';
@@ -46,6 +48,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
   WindowsProxyController? _windowsProxy;
   File? _publicSourcePreferences;
   WindowsMaintenance? _maintenance;
+  AndroidUpdates? _androidUpdates;
   bool _configured = false;
   Timer? _sleepTimer;
   List<Object?>? _wake;
@@ -65,6 +68,10 @@ class _AutoClashAppState extends State<AutoClashApp> {
     super.initState();
     if (!Platform.isWindows) {
       _configure(const {}, widget.bundledSources);
+      if (Platform.isAndroid) {
+        _androidUpdates = AndroidUpdates(AndroidUpdateHost(), _notice);
+        unawaited(_androidUpdates!.init());
+      }
       return;
     }
     // Decide whether to show the window only after reading silent_start.
@@ -345,6 +352,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
   void dispose() {
     _sleepTimer?.cancel();
     _maintenance?.dispose();
+    _androidUpdates?.dispose();
     if (_windowsProxy != null) _tray.setMethodCallHandler(null);
     _native?.dispose();
     _windowsProxy?.dispose();
@@ -379,6 +387,9 @@ class _AutoClashAppState extends State<AutoClashApp> {
         ),
       ),
     );
+    if (_androidUpdates case final updates?) {
+      return AndroidUpdateScope(controller: updates, child: app);
+    }
     final maintenance = _maintenance;
     return maintenance == null
         ? app

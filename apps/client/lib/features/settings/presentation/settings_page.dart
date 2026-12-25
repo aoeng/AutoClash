@@ -6,6 +6,7 @@ import '../../../app/app_theme.dart';
 import '../../../app/client_page.dart';
 import '../../home/application/windows_host.dart';
 import '../../home/application/windows_proxy_controller.dart';
+import '../application/android_updates.dart';
 import '../application/windows_maintenance.dart';
 import 'diagnostics_page.dart';
 import 'maintenance_page.dart';
@@ -122,6 +123,76 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
+          if (AndroidUpdateScope.of(context) case final updates?) ...[
+            const SizedBox(height: 24),
+            const SectionTitle('软件更新'),
+            if (updates.device case final info?)
+              _Setting(
+                icon: Icons.android_outlined,
+                title: 'AutoClash ${info.version}+${info.build}',
+                value: updates.abi,
+                trailing: const SizedBox.shrink(),
+              ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const DetailButton(
+                '自动更新',
+                '启动时和运行期间每天检查并下载新版，安装需手动确认。可能使用移动数据。',
+              ),
+              title: const Text('自动更新'),
+              value: updates.automatic,
+              onChanged: updates.busy || updates.abi == null
+                  ? null
+                  : (value) => updates.configure(enable: value),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.science_outlined, size: 20),
+              title: const Text('接收预览版'),
+              value: updates.previews,
+              onChanged: updates.busy || updates.abi == null
+                  ? null
+                  : (value) => updates.configure(includePreviews: value),
+            ),
+            if (updates.busy)
+              LinearProgressIndicator(
+                value: updates.phase == AndroidUpdatePhase.downloading
+                    ? updates.progress / 100
+                    : null,
+              ),
+            if (updates.label.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  updates.label,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            Wrap(
+              spacing: 12,
+              children: [
+                OutlinedButton(
+                  onPressed: updates.busy ||
+                          (updates.abi == null && updates.device != null)
+                      ? null
+                      : updates.check,
+                  child: const Text('检查更新'),
+                ),
+                if (updates.phase == AndroidUpdatePhase.available)
+                  FilledButton(
+                    onPressed: updates.busy ? null : updates.download,
+                    child: Text(
+                      '下载 ${(updates.next!.size / 1000000).toStringAsFixed(1)} MB',
+                    ),
+                  ),
+                if (updates.ready)
+                  FilledButton(
+                    onPressed: updates.busy ? null : updates.install,
+                    child: const Text('安装更新'),
+                  ),
+              ],
+            ),
+          ],
           if (windows != null) ...[
             const SizedBox(height: 24),
             const SectionTitle('连接'),
