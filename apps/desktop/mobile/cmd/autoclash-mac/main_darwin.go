@@ -40,6 +40,7 @@ type agent struct {
 }
 
 func (a *agent) stop() bool {
+	wasActive := a.active
 	a.active = false
 	a.request = ""
 	a.port = 0
@@ -47,7 +48,8 @@ func (a *agent) stop() bool {
 	ok := true
 	if a.conn != nil {
 		_, _, err := a.call('S', 0)
-		ok = err == nil
+		// An idle helper can expire normally while the app is disconnected.
+		ok = err == nil || !wasActive
 	}
 	mobile.Stop()
 	return ok

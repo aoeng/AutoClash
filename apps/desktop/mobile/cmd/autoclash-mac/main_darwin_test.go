@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -82,6 +83,16 @@ func TestHostedMacNetworking(t *testing.T) {
 		c.Stderr = os.Stderr
 		return c
 	}
+	// Compile the exact interactive prompt but never display it in CI.
+	prompt := authorize("").Args[2]
+	if err := exec.Command("/usr/bin/osacompile", "-o", t.TempDir()+"/test.scpt", "-e", prompt).Run(); err != nil {
+		t.Fatal("invalid authorization prompt")
+	}
+	var untrusted helper
+	if untrusted.connect(t.Context(), launch, binary, strings.Repeat("0", 64)) == nil {
+		untrusted.close()
+		t.Fatal("helper digest mismatch accepted")
+	}
 	a := agent{home: t.TempDir(), binary: binary, hash: fmt.Sprintf("%x", sha256.Sum256(data)), launch: launch}
 	defer a.close()
 	defer a.stop()
@@ -89,6 +100,15 @@ func TestHostedMacNetworking(t *testing.T) {
 	if err != nil {
 		t.Fatal("proxy baseline")
 	}
+	// Resolve before activating the tunnel so this test specifically checks
+	// TCP forwarding and physical interface binding, independent of upstream DNS.
+	ips, err := net.DefaultResolver.LookupIP(t.Context(), "ip4", "github.com")
+	if err != nil || len(ips) == 0 {
+		t.Fatal("cannot resolve GitHub on the original network")
+	}
+	address := ips[0].String()
+	originalRoute := routeInterface(t, address)
+	httpsCheck(t, address)
 	for _, tun := range []bool{false, true, false} {
 		t.Run(fmt.Sprintf("tun-%t", tun), func(t *testing.T) {
 			defer a.stop()
@@ -100,6 +120,10 @@ func TestHostedMacNetworking(t *testing.T) {
 			}
 			if tun {
 				dnsCheck(t)
+				if !strings.HasPrefix(routeInterface(t, address), "utun") {
+					t.Fatal("HTTPS destination bypassed utun")
+				}
+				httpsCheck(t, address)
 			} else {
 				proxyCheck(t, a.port)
 			}
@@ -115,7 +139,8 @@ func TestHostedMacNetworking(t *testing.T) {
 		for {
 			after, err := exec.Command("/usr/sbin/scutil", "--proxy").Output()
 			dns, _ := exec.Command("/usr/sbin/scutil", "--dns").Output()
-			if err == nil && string(before) == string(after) && !strings.Contains(string(dns), "172.19.0.2") {
+			if err == nil && string(before) == string(after) && !strings.Contains(string(dns), "172.19.0.2") &&
+				routeInterface(t, address) == originalRoute {
 				break
 			}
 			if time.Now().After(until) {
@@ -124,6 +149,46 @@ func TestHostedMacNetworking(t *testing.T) {
 			time.Sleep(200 * time.Millisecond)
 		}
 	}
+	httpsCheck(t, address)
+}
+
+func routeInterface(t *testing.T, address string) string {
+	t.Helper()
+	raw, err := exec.Command("/sbin/route", "-n", "get", "-inet", address).Output()
+	if err != nil {
+		t.Fatal("route lookup failed")
+	}
+	fields := strings.Fields(string(raw))
+	for i, f := range fields {
+		if f == "interface:" && i+1 < len(fields) {
+			return fields[i+1]
+		}
+	}
+	t.Fatal("route interface missing")
+	return ""
+}
+
+func httpsCheck(t *testing.T, address string) {
+	t.Helper()
+	client := http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp4", net.JoinHostPort(address, "443"))
+			},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Head("https://github.com/")
+	if err != nil {
+		t.Fatal("GitHub HTTPS failed")
+	}
+	defer resp.Body.Close()
+	if resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.StatusCode >= 400 {
+		t.Fatal("GitHub TLS or response verification failed")
+	}
+	t.Log("GitHub HTTPS certificate and response verified")
 }
 
 func dnsCheck(t *testing.T) {

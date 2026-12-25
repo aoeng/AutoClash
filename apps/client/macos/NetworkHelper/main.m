@@ -21,6 +21,8 @@
 
 static SCDynamicStoreRef store;
 static NSString *service, *uplink, *device, *key;
+static NSDictionary *physicalNetwork;
+static CFAbsoluteTime lastRouteCheck;
 static NSDictionary *original, *applied;
 static int tun = -1, lockFD = -1;
 static BOOL active;
@@ -35,6 +37,12 @@ static NSDictionary *value(NSString *path) {
 
 static NSDictionary *primary(void) {
   return value(@"State:/Network/Global/IPv4") ?: value(@"State:/Network/Global/IPv6");
+}
+
+static NSDictionary *identity(NSDictionary *now) {
+  NSString *path = [NSString stringWithFormat:@"State:/Network/Service/%@/IPv4", now[@"PrimaryService"]];
+  return @{@"Service":now[@"PrimaryService"] ?: @"", @"Interface":now[@"PrimaryInterface"] ?: @"",
+           @"Router":now[@"Router"] ?: @"", @"Addresses":value(path)[@"Addresses"] ?: @[]};
 }
 
 static BOOL hasProxy(NSDictionary *state) {
@@ -60,7 +68,7 @@ static BOOL restore(void) {
   if (tun >= 0) { close(tun); tun = -1; }
   if (ok) {
     key = nil; original = nil; applied = nil;
-    device = nil; service = nil; uplink = nil;
+    device = nil; service = nil; uplink = nil; physicalNetwork = nil;
     if (lockFD >= 0) { close(lockFD); lockFD = -1; }
   }
   active = NO;
@@ -132,6 +140,7 @@ static BOOL activateTunnel(void) {
     NSString *family = [prefix containsString:@":"] ? @"-inet6" : @"-inet";
     if (!tool(@"/sbin/route", @[@"-n",@"add",family,@"-net",prefix,@"-interface",device], nil)) return NO;
   }
+  lastRouteCheck = CFAbsoluteTimeGetCurrent();
   return routes() && setConfig(@"DNS", @{@"ServerAddresses":@[@"172.19.0.2"]});
 }
 
@@ -159,10 +168,14 @@ static BOOL activateProxy(uint16_t port) {
 static char command(char op, uint16_t port) {
   if (op == 'S') return restore() ? 'Y' : 'F';
   if (op == 'H') {
-    if (!active || ![value(key) isEqual:applied]) return 'F';
-    NSDictionary *now = primary();
-    if (![now[@"PrimaryService"] isEqual:service] || ![now[@"PrimaryInterface"] isEqual:uplink]) return 'N';
-    return (tun >= 0 ? routes() : proxyReady()) ? 'Y' : 'F';
+    if (!active) return 'F';
+    if (![identity(primary()) isEqual:physicalNetwork]) return 'N';
+    if (![value(key) isEqual:applied]) return 'F';
+    if (tun < 0) return proxyReady() ? 'Y' : 'F';
+    if (!if_nametoindex(device.UTF8String)) return 'F';
+    if (CFAbsoluteTimeGetCurrent() - lastRouteCheck < 30) return 'Y';
+    lastRouteCheck = CFAbsoluteTimeGetCurrent();
+    return routes() ? 'Y' : 'F';
   }
   if (op == 'A' && tun >= 0 && !active) {
     active = activateTunnel();
@@ -176,6 +189,7 @@ static char command(char op, uint16_t port) {
   uplink = now[@"PrimaryInterface"];
   if (!service.length || !uplink.length || !if_nametoindex(uplink.UTF8String)) return 'F';
   if ([uplink hasPrefix:@"utun"] || hasProxy(proxies())) return 'B';
+  physicalNetwork = identity(now);
   if (op == 'T') return openTunnel() ? 'Y' : 'F';
   active = activateProxy(port);
   return active ? 'Y' : 'F';

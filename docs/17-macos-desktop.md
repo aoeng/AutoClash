@@ -21,4 +21,6 @@
 
 [Mac desktop 工作流](../.github/workflows/macos-free.yml) 支持手动运行。两种原生 CPU 分别编译助手并运行 [系统网络测试](../apps/desktop/mobile/cmd/autoclash-mac/main_darwin_test.go)。只在一次性的 GitHub 托管机器中使用预授权的 sudo，验证临时系统代理、HTTP 转发、utun、DNS 和断开后的恢复。Flutter 测试模拟平台接口，验证模式锁定、记忆和状态展示。[打包流程](../scripts/package-macos-desktop.sh) 核对五个二进制文件的双架构切片、临时签名和助手摘要，启动应用并检查窗口。
 
+云端先在原网络解析 GitHub 的 IPv4 地址。在启用前、启用后与断开恢复后分别进行 HTTPS 请求并验证证书。启用期间检查目标路由使用 utun，断开后检查目标路由恢复到原接口。这个测试隔离了上游 DNS 和第三方代理节点的影响。
+
 手动验收还需覆盖真实管理员对话框、拒绝与取消、钥匙串提示、睡眠唤醒、Wi-Fi 切换、第三方 VPN 共存、真实订阅、游戏 UDP 及长时间连接。双模式独立包不包含 `PacketTunnel.appex`。保留的 [Apple 扩展版](11-apple.md) 有独立的构建与签名要求。
