@@ -14,6 +14,7 @@ import (
 type measurement struct {
 	Sources        map[string]sourceStatus `json:"source_status,omitempty"`
 	Initialization bool                    `json:"initialization,omitempty"`
+	HistorySaved   bool                    `json:"history_saved,omitempty"`
 	Stage          string                  `json:"stage"`
 	Completed      int64                   `json:"completed"`
 	Total          int                     `json:"total"`
@@ -147,6 +148,7 @@ func safeFailure(reason string) string {
 }
 
 func saveUserMeasurement(cache storage.UserSecretFile, snapshot *recoverySnapshot, result measurement) measurement {
+	result.HistorySaved = false
 	data, err := json.Marshal(snapshot)
 	defer clear(data)
 	if err != nil || cache.Save(data) != nil {
@@ -159,6 +161,8 @@ func saveUserMeasurement(cache storage.UserSecretFile, snapshot *recoverySnapsho
 			result.Message += "。"
 		}
 		result.Message += "本轮结果未能保存到历史"
+	} else {
+		result.HistorySaved = true
 	}
 	return result
 }
@@ -185,5 +189,6 @@ func loadMeasurementHistory(cache storage.UserSecretFile, sources []source) meas
 		record.SourceKey != key || record.Result.Stage != "done" {
 		return idle
 	}
+	record.Result.HistorySaved = true
 	return record.Result
 }

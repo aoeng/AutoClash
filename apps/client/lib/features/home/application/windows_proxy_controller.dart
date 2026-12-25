@@ -237,12 +237,37 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   bool get light => _light;
   int _details = 0;
   void watchMeasurements(bool enabled) {
-    if (_disposed) return;
+    if (_disposed || (!enabled && _details == 0)) return;
     _details += enabled ? 1 : -1;
     if (_active && _grouped && (_details == 0 || _details == 1 && enabled)) {
       _send({'action': 'measurements', 'details': _details > 0});
     }
-    if (enabled && !_grouped) unawaited(loadMeasurementHistory());
+    if (enabled && !_grouped) {
+      final task = _measurementTask;
+      if (task == null) {
+        unawaited(loadMeasurementHistory());
+      } else {
+        // The final summary can arrive just before the helper exits.
+        unawaited(task.then((_) async {
+          if (_details > 0 && !_grouped) await loadMeasurementHistory();
+        }));
+      }
+    }
+    if (!enabled && _details == 0) releaseMeasurementDetails();
+  }
+
+  // The live service can resend a grouped report. Offline reports must have
+  // been saved successfully before we drop the last copy of their details.
+  void releaseMeasurementDetails() {
+    if (_disposed || _details != 0) return;
+    if (_grouped && _background.stage == MeasurementStage.done) {
+      final shared = identical(_measurement, _background);
+      _background = _background.withoutDetails();
+      if (shared) _measurement = _background;
+    }
+    if (_measurement.historySaved) {
+      _measurement = _measurement.withoutDetails();
+    }
   }
 
   @override
@@ -446,7 +471,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
     notifyListeners();
   }
 
-  Future<void> loadMeasurementHistory() async {
+  Future<void> loadMeasurementHistory({bool forRegions = false}) async {
     // A grouped service sends only totals when the nodes page is closed.
     // After disconnecting, the encrypted report is the only detail source.
     final summaryOnly =
@@ -482,6 +507,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       final raw = jsonDecode(response) as Map<String, dynamic>;
       if (summaryOnly && raw['stage'] != 'done') return;
       _measurement = _decodeReport(raw, const []);
+      if (!forRegions) releaseMeasurementDetails();
       notifyListeners();
     } on Object {
       // History is optional. Initialization still works with an empty page.
@@ -549,13 +575,16 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
               .transform(utf8.decoder)
               .transform(const LineSplitter())) {
         if (_disposed || _cancelMeasurement) continue;
-        final next = _decodeReport(
-          jsonDecode(line) as Map<String, dynamic>,
-          _measurement.nodes,
-        );
+        final raw = jsonDecode(line) as Map<String, dynamic>;
+        final queued = idle &&
+            (raw['nodes'] as List?)?.any((node) => node['status'] == 'queued') ==
+                true;
+        if (_details == 0 && raw['history_saved'] == true) {
+          raw.remove('nodes');
+        }
+        final next = _decodeReport(raw, _measurement.nodes);
         if (idle && next.stage == MeasurementStage.idle) continue;
         if (idle && next.stage == MeasurementStage.done) {
-          final queued = next.nodes.any((node) => node.status == 'queued');
           idleDelay = Duration(
             minutes: queued
                 ? 1
@@ -898,7 +927,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
     }
   }
 
-  void _recover(String reason) {
+  void _recover(String reason, {bool confirmed = false}) {
     _detach();
     _discardFlight();
     if (!_desired) {
@@ -909,7 +938,13 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       _fail('多次恢复失败，已停止重试。请检查网络后重新开启');
       return;
     }
+    // Only the service's explicit retry frame confirms the old TUN has been
+    // released. The service still checks for a stable uplink on reconnect.
+    final fast = _useTun && confirmed && _attempt == 0;
     final seconds = _delays[_attempt++];
+    final delay = fast
+        ? const Duration(milliseconds: 100)
+        : Duration(seconds: seconds);
     final cause = switch (reason) {
       'resume' => '系统已唤醒',
       'network' => '网络发生变化',
@@ -917,9 +952,12 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       _ => '代理内核退出',
     };
     _record('$cause · 第 $_attempt 次恢复');
-    _setState(VpnPhase.connecting, message: '$cause，$seconds 秒后重新连接');
+    _setState(
+      VpnPhase.connecting,
+      message: fast ? '$cause，正在重新连接' : '$cause，$seconds 秒后重新连接',
+    );
     final generation = _generation;
-    _retry = Timer(Duration(seconds: seconds), () {
+    _retry = Timer(delay, () {
       if (!_disposed && generation == _generation && _desired) _begin();
     });
   }
@@ -1186,7 +1224,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
     if (state['state'] == 'failed') {
       final reason = state['retry'];
       if (reason == 'network' || reason == 'engine' || reason == 'resume') {
-        _recover(reason as String);
+        _recover(reason as String, confirmed: true);
       } else {
         _fail(state['message'] as String? ?? '后台服务启动失败');
       }

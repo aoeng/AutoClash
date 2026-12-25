@@ -65,7 +65,7 @@ jobs:
         working-directory: apps/desktop
         shell: pwsh
         run: |
-          $files = @(git ls-files 'cmd/autoclash-proxy/*windows_test.go' 'internal/subscription/fetch_test.go')
+          $files = @(git ls-files 'cmd/autoclash-proxy/*windows_test.go' 'internal/subscription/fetch_test.go' 'internal/core/reconnect_windows_test.go' 'internal/core/process_windows.go' 'cmd/autoclash-proxy/measure_windows.go')
           # Windows checks out CRLF. Compare normalized lines without hiding indentation errors.
           gofmt -w $files
           if ($LASTEXITCODE) { throw 'gofmt failed' }

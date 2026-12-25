@@ -77,6 +77,7 @@ class MeasurementSnapshot {
     this.total = 0,
     this.message,
     this.nodes = const [],
+    this.historySaved = false,
   });
 
   factory MeasurementSnapshot.decode(
@@ -89,6 +90,7 @@ class MeasurementSnapshot {
       completed: json['completed'] as int,
       total: json['total'] as int,
       message: json['message'] as String?,
+      historySaved: json['history_saved'] == true,
       nodes: stage == MeasurementStage.done
           ? List.unmodifiable([
               for (final node in json['nodes'] as List<dynamic>? ?? const [])
@@ -103,6 +105,17 @@ class MeasurementSnapshot {
   final int total;
   final String? message;
   final List<NodeMeasurement> nodes;
+  final bool historySaved;
+
+  MeasurementSnapshot withoutDetails() => nodes.isEmpty
+      ? this
+      : MeasurementSnapshot(
+          stage: stage,
+          completed: completed,
+          total: total,
+          message: message,
+          historySaved: historySaved,
+        );
 
   bool get busy =>
       stage == MeasurementStage.subscriptions ||

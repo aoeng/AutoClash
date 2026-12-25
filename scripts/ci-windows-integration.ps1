@@ -97,6 +97,28 @@ try {
         }
     }
     Invoke-Scenario 'Installed Flutter client startup and idle sample' {
+        # Measure both the default surface and the previous window dimensions.
+        # A hidden process may have no MainWindowHandle on a hosted runner.
+        Add-Type -Namespace AutoClashCI -Name Window -MemberDefinition @'
+            [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+            static extern IntPtr FindWindow(string cls, string title);
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+            [System.Runtime.InteropServices.DllImport("user32.dll")]
+            static extern bool GetWindowRect(IntPtr window, out Rect rect);
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            struct Rect { public int left, top, right, bottom; }
+            public static bool Size(int expected, bool expand) {
+                IntPtr window = FindWindow("FLUTTER_RUNNER_WIN32_WINDOW", "AutoClash");
+                if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out uint owner) == 0 ||
+                    owner != (uint)expected) return false;
+                if (expand) return SetWindowPos(window, IntPtr.Zero, 0, 0, 1280, 720, 0x16);
+                return GetWindowRect(window, out Rect rect) && rect.right - rect.left == 1280 &&
+                    rect.bottom - rect.top == 720;
+            }
+'@
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $app = Start-Process -FilePath "$install/autoclash.exe" -WorkingDirectory $install -WindowStyle Hidden -PassThru
         try {
@@ -112,10 +134,20 @@ try {
             $metrics.ui_idle_cpu_pct = [math]::Round(100 * ($app.TotalProcessorTime.TotalMilliseconds - $cpu) / $sample.Elapsed.TotalMilliseconds / [Environment]::ProcessorCount, 2)
             $metrics.ui_working_set_mib = [math]::Round($app.WorkingSet64 / 1MB, 1)
             $metrics.ui_private_mib = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
+            if ([AutoClashCI.Window]::Size($app.Id, $true)) {
+                Start-Sleep -Seconds 4
+                $app.Refresh()
+                if ($app.HasExited -or !$app.Responding) { throw 'Application exited after resize' }
+                if ([AutoClashCI.Window]::Size($app.Id, $false)) {
+                    $metrics.ui_resized_working_set_mib = [math]::Round($app.WorkingSet64 / 1MB, 1)
+                    $metrics.ui_resized_private_mib = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
+                }
+            }
             if ((Get-ProxySnapshot) -ne $before) { throw 'Unexpected system proxy on first launch' }
             # Explorer may be absent on a hosted runner. Only record a tray
             # sample if the same process actually hides and remains alive.
             $metrics.tray_sample_available = 0
+            $metrics.ui_window_visible = [int]($app.MainWindowHandle -ne [IntPtr]::Zero)
             if ($app.CloseMainWindow()) {
                 Start-Sleep -Seconds 6
                 $app.Refresh()
@@ -220,6 +252,7 @@ try {
                             private_mib = [math]::Round($process.PrivateMemorySize64 / 1MB, 2)
                             working_mib = [math]::Round($process.WorkingSet64 / 1MB, 2)
                             handles = $process.HandleCount
+                            threads = $process.Threads.Count
                             cpu_seconds = $process.CPU
                         } | Export-Csv "$ReportDir/windows.csv" -Append -NoTypeInformation
                     }
@@ -239,6 +272,15 @@ try {
             $metrics["${name}_samples"] = $samples.Count
             $metrics["${name}_private_growth_mib"] = [math]::Round([double]$samples[-1].private_mib - [double]$samples[0].private_mib, 2)
             $metrics["${name}_handle_delta"] = [int]$samples[-1].handles - [int]$samples[0].handles
+            $metrics["${name}_thread_delta"] = [int]$samples[-1].threads - [int]$samples[0].threads
+            # Compare equal windows after warm-up rather than just two points.
+            $window = [math]::Min(90, [int][math]::Floor($samples.Count / 4))
+            $early = $samples[$window..(2 * $window - 1)]
+            $late = $samples[(-$window)..-1]
+            foreach ($key in 'private_mib','working_mib','handles','threads') {
+                $difference = ($late | Measure-Object $key -Average).Average - ($early | Measure-Object $key -Average).Average
+                $metrics["${name}_steady_delta_$key"] = [math]::Round($difference, 2)
+            }
         }
     }
 } finally {

@@ -256,6 +256,7 @@ func (p *Process) waitReady(ctx context.Context) error {
 	defer cancel()
 	// Fast local engines often become ready inside the first 100 ms. Back off
 	// only while the process is starting, retaining the PID and version checks.
+	started := time.Now()
 	pause := 10 * time.Millisecond
 	timer := time.NewTimer(pause)
 	defer timer.Stop()
@@ -267,7 +268,13 @@ func (p *Process) waitReady(ctx context.Context) error {
 			return ctx.Err()
 		case <-timer.C:
 		}
-		pause = min(100*time.Millisecond, 2*pause)
+		// The local pipe usually appears in the first 200 ms. Capping the
+		// initial backoff avoids missing it for another 80-100 ms.
+		if p.config.ControllerPipe != "" && time.Since(started) < 200*time.Millisecond {
+			pause = 15 * time.Millisecond
+		} else {
+			pause = min(100*time.Millisecond, 2*pause)
+		}
 		timer.Reset(pause)
 		version, err := p.Client.Version(ctx)
 		if err != nil {

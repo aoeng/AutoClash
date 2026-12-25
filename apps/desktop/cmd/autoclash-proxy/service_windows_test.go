@@ -34,14 +34,14 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		}
 		soak = time.Duration(minutes) * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second+soak)
+	ctx, cancel := context.WithTimeout(context.Background(), 85*time.Second+soak)
 	defer cancel()
 	connection, err := connectService(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer connection.Close()
-	_ = connection.SetDeadline(time.Now().Add(40*time.Second + soak))
+	_ = connection.SetDeadline(time.Now().Add(85*time.Second + soak))
 	encoder, decoder := json.NewEncoder(connection), json.NewDecoder(connection)
 	frames := make(chan state, 4)
 	go func() {
@@ -58,10 +58,12 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 			}
 		}
 	}()
+	recovering := false
 	send := func(action string) {
 		t.Helper()
 		request := command{Action: action, QuickStart: action == "start"}
 		if request.QuickStart {
+			request.Recovering = recovering
 			request.GroupRules = []domainRule{{
 				Process: "autoclash-fixture.exe", Domain: "example.com", Kind: "subtree",
 				Network: "udp", Port: 27015, Group: routing.GroupGame,
@@ -145,6 +147,34 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		t.Fatal("warm reconnect did not activate TUN")
 	}
 	recordTunnelTiming(t, "tun_reconnect", started)
+	// Separate the first reconnect from steady-state toggles. Finish with
+	// the service's recovery path, including its stable uplink check.
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		for i := 2; i <= 6; i++ {
+			send("stop")
+			if snapshot := read("stopped"); snapshot.Tunnel || core.TunnelReady() {
+				t.Fatal("TUN still active between cycles")
+			}
+			recovering = i == 6
+			label := "tun_reconnect_" + strconv.Itoa(i)
+			if recovering {
+				label = "tun_recovery_service"
+			}
+			started = time.Now()
+			send("start")
+			read("connecting")
+			if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
+				t.Fatal("repeated reconnect did not activate TUN")
+			}
+			recordTunnelTiming(t, label, started)
+			probe, stop := context.WithTimeout(ctx, 3*time.Second)
+			ips, err := resolver.LookupNetIP(probe, "ip4", "cycle-"+strconv.Itoa(i)+".example.test")
+			stop()
+			if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
+				t.Fatal("DNS failed after reconnect")
+			}
+		}
+	}
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
 	}

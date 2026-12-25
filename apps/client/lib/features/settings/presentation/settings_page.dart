@@ -347,8 +347,11 @@ class _SettingsPageState extends State<SettingsPage> {
     ProxyGroup target,
   ) async {
     // Only the region picker needs the complete saved node inventory.
-    await windows.loadMeasurementHistory();
-    if (!mounted) return;
+    await windows.loadMeasurementHistory(forRegions: true);
+    if (!mounted) {
+      windows.releaseMeasurementDetails();
+      return;
+    }
     final preferred = windows.regionFor(target);
     final regions = <String>{
       if (preferred.isNotEmpty) preferred,
@@ -360,6 +363,7 @@ class _SettingsPageState extends State<SettingsPage> {
       for (final node in windows.snapshot.nodes)
         if (node.country.isNotEmpty && node.country != '地区未知') node.country,
     }.toList()..sort();
+    windows.releaseMeasurementDetails();
     final selected = await showModalBottomSheet<String>(
       context: context,
       builder: (sheet) => SafeArea(

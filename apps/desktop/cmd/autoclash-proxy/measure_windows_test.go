@@ -13,6 +13,27 @@ import (
 	"autoclash/apps/desktop/internal/storage"
 )
 
+func TestReportDetailsRequireSavedHistory(t *testing.T) {
+	sources := []source{{ID: "test", URL: "https://example.invalid/test"}}
+	file := storage.UserSecretFile{Path: filepath.Join(t.TempDir(), "test.dpapi"), MaxBytes: recoveryLimit}
+	snapshot := &recoverySnapshot{SourceKey: recoverySourceKey(sources)}
+	result := measurement{Stage: "done", Total: 1, Completed: 1, Nodes: []measurementNode{{Name: "fixture"}}}
+	saved := saveUserMeasurement(file, snapshot, result)
+	loaded := loadMeasurementHistory(file, sources)
+	if !saved.HistorySaved || !loaded.HistorySaved || len(loaded.Nodes) != 1 || loaded.Nodes[0].Name != "fixture" {
+		t.Fatal("saved details could not be restored")
+	}
+	if loadMeasurementHistory(file, nil).HistorySaved {
+		t.Fatal("a different source set must not receive saved details")
+	}
+	// Put a regular file in the place of the history directory.
+	file.Path = filepath.Join(file.Path, "test.dpapi")
+	failed := saveUserMeasurement(file, snapshot, saved)
+	if failed.HistorySaved || len(failed.Nodes) != 1 {
+		t.Fatal("failed persistence must keep the only copy in memory")
+	}
+}
+
 func TestWindowsMeasurementSmoke(t *testing.T) {
 	binary := os.Getenv("AUTOCLASH_SMOKE_MEASUREMENT_ENGINE")
 	if binary == "" {

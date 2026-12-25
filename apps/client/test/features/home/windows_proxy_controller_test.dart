@@ -721,7 +721,9 @@ void main() {
       old.emit({'state': 'failed', 'retry': reason});
       expect(controller.grouped, isFalse);
       expect(controller.snapshot.phase, VpnPhase.connecting);
-      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 99));
+      expect(host.links, hasLength(1));
+      await tester.pump(const Duration(milliseconds: 1));
       expect(host.links, hasLength(2));
       old.emit(active);
       expect(controller.snapshot.phase, VpnPhase.connecting);
@@ -736,6 +738,25 @@ void main() {
       finish();
     });
   }
+  testWidgets('首次快速重连允许用户取消，系统代理保留普通退避', (tester) async {
+    setup();
+    await start(tester);
+    host.link.emit({'state': 'failed', 'retry': 'network'});
+    controller.toggle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(host.links, hasLength(1));
+    expect(controller.snapshot.phase, VpnPhase.stopped);
+    finish();
+
+    setup(useTun: false);
+    await start(tester);
+    host.link.emit({'state': 'failed', 'retry': 'engine'});
+    await tester.pump(const Duration(milliseconds: 999));
+    expect(host.links, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(host.links, hasLength(2));
+    finish();
+  });
   testWidgets('连续异常达到上限后停止重试', (tester) async {
     setup();
     await start(tester);
@@ -840,6 +861,44 @@ void main() {
       ],
     });
     expect(controller.snapshot.nodes, isEmpty);
+    finish();
+  });
+
+  testWidgets('最后一个节点页离开后只保留汇总，再次进入可重取明细', (tester) async {
+    setup();
+    await start(tester);
+    controller.watchMeasurements(true);
+    controller.watchMeasurements(true);
+    const report = {
+      ...active,
+      'background': {
+        'stage': 'done',
+        'completed': 1,
+        'total': 1,
+        'nodes': [
+          {
+            'name': '样例',
+            'protocol': 'trojan',
+            'at': '2026-12-01T00:00:00Z',
+            'latency_ms': 20,
+            'sources': ['fixture'],
+          },
+        ],
+      },
+    };
+    host.link.emit(report);
+    controller.watchMeasurements(false);
+    expect(controller.background.nodes, hasLength(1));
+    controller.watchMeasurements(false);
+    expect(controller.measurement.nodes, isEmpty);
+    expect(controller.background.nodes, isEmpty);
+    expect(controller.measurement.completed, 1);
+    expect(controller.hasInitializedNodes, isTrue);
+    controller.watchMeasurements(true);
+    expect(host.link.sent.last['details'], isTrue);
+    host.link.emit(report);
+    expect(controller.background.nodes.single.name, '样例');
+    controller.watchMeasurements(false);
     finish();
   });
 
