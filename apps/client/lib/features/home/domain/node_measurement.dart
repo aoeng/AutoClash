@@ -108,6 +108,7 @@ class MeasurementSnapshot {
     this.scanTotal = 0,
     this.scanChecked = 0,
     this.pending = 0,
+    this.deferred = 0,
     this.total = 0,
     this.message,
     this.nodes = const [],
@@ -154,6 +155,7 @@ class MeasurementSnapshot {
       scanTotal: json['scan_total'] as int? ?? 0,
       scanChecked: json['scan_checked'] as int? ?? 0,
       pending: json['pending'] as int? ?? 0,
+      deferred: json['deferred'] as int? ?? 0,
       total: json['total'] as int,
       message: json['message'] as String?,
       historySaved: json['history_saved'] == true,
@@ -180,6 +182,7 @@ class MeasurementSnapshot {
   final int scanTotal;
   final int scanChecked;
   final int pending;
+  final int deferred;
   final int total;
   final String? message;
   final List<NodeMeasurement> nodes;
@@ -201,6 +204,7 @@ class MeasurementSnapshot {
           scanTotal: scanTotal,
           scanChecked: scanChecked,
           pending: pending,
+          deferred: deferred,
           total: total,
           message: message,
           historySaved: historySaved,

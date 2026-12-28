@@ -12,16 +12,20 @@ import (
 )
 
 type sourceQuality struct {
-	Tested   int    `json:"tested"`
-	Passed   int    `json:"passed"`
-	Average  int    `json:"average_ms"`
-	Score    int    `json:"score"`
-	Failures int    `json:"failures"`
-	Reason   string `json:"reason,omitempty"`
+	LowRounds   int       `json:"low_rounds,omitempty"`
+	LastSuccess time.Time `json:"last_success,omitzero"`
+	ReviewAt    time.Time `json:"review_at,omitzero"`
+	Reduced     bool      `json:"reduced,omitempty"`
+	Tested      int       `json:"tested"`
+	Passed      int       `json:"passed"`
+	Average     int       `json:"average_ms"`
+	Score       int       `json:"score"`
+	Failures    int       `json:"failures"`
+	Reason      string    `json:"reason,omitempty"`
 }
 
 func qualityFor(item sourceInventory, health map[string]healthSample, now time.Time) sourceQuality {
-	q := sourceQuality{Failures: item.failures, Reason: item.reason}
+	q := sourceQuality{Failures: item.failures, Reason: item.reason, LowRounds: item.review.LowRounds, LastSuccess: item.review.LastSuccess, ReviewAt: item.review.Retry(), Reduced: item.review.Reduced()}
 	if !freshSample(item.updated, now) {
 		return q
 	}
@@ -37,8 +41,14 @@ func qualityFor(item sourceInventory, health map[string]healthSample, now time.T
 		if freshSample(h.at, now) || h.check != nil && freshSample(h.check.At, now) {
 			q.Tested++
 		}
-		if h.check != nil && freshSample(h.check.At, now) {
+		if h.check != nil && h.check.At.After(q.LastSuccess) && !h.check.At.After(now) {
+			q.LastSuccess = h.check.At
+		}
+		if h.check != nil && h.tries == 0 && freshSample(h.check.At, now) {
 			q.Passed++
+		}
+		if h.check == nil || h.tries > 0 || !freshSample(h.check.At, now) {
+			continue
 		}
 		before := count
 		for _, sample := range h.history {
@@ -57,6 +67,9 @@ func qualityFor(item sourceInventory, health map[string]healthSample, now time.T
 	}
 	if len(seen) > 0 && q.Passed > 0 {
 		q.Score = max(0, 70*q.Passed/len(seen)+max(0, 30-q.Average/20)-min(30, q.Failures*10))
+	}
+	if q.Reduced {
+		q.Score = 0
 	}
 	return q
 }
@@ -193,6 +206,9 @@ func (a *adaptiveSession) dueSources(now time.Time) []source {
 		if p.running[src.ID] == nil && !now.Before(a.nextRefresh(item)) {
 			due = append(due, src)
 			scores[src.ID] = qualityFor(item, a.health, now).Score
+			if item.review.Reduced() {
+				scores[src.ID] = -1
+			}
 		}
 	}
 	slices.SortStableFunc(due, func(x, y source) int {
@@ -248,7 +264,7 @@ func (a *adaptiveSession) collectSources() bool {
 		select {
 		case result := <-a.pool.ready:
 			if a.pool.accept(result) {
-				a.inventory[result.job.src.ID] = result.item
+				acceptDownload(a.inventory, result.job.src.ID, result.item)
 				changed = true
 			}
 		default:

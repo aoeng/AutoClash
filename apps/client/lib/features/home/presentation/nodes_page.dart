@@ -432,6 +432,8 @@ class _MeasurementActions extends StatelessWidget {
             MeasurementStage.done =>
               result.total == 0
                   ? '暂无节点'
+                  : result.deferred > 0
+                  ? '已测 ${result.completed} / ${result.total} · 待测 ${result.pending} · 暂缓 ${result.deferred}'
                   : result.pending > 0
                   ? '已测 ${result.completed} / ${result.total} · 待测 ${result.pending}'
                   : '已测 ${result.completed} / ${result.total} 个节点',

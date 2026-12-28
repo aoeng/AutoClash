@@ -410,7 +410,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				recoverAfter("network")
 				continue
 			}
-			adaptive.inventory[result.job.src.ID] = result.item
+			acceptDownload(adaptive.inventory, result.job.src.ID, result.item)
 			adaptive.collectSources()
 			now := time.Now()
 			adaptive.scheduleSources(ctx, now)
@@ -516,6 +516,8 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 			}
 			if result.forced {
 				adaptive.inventory = result.inventory
+			} else {
+				adaptive.acceptReviews(result.inventory)
 			}
 			if result.latencyOnly {
 				adaptive.fastRemaining--
@@ -550,6 +552,9 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 					adaptive.resumeSweep = result.since
 					live = result.checkpoint(report)
 				}
+			}
+			if !result.forced && !result.latencyOnly {
+				adaptive.pace(now)
 			}
 			current.Background = &live
 			stream.lastProgress = time.Time{}

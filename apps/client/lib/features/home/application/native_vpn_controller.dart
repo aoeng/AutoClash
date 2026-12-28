@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../rules/application/rules_controller.dart';
 import '../../rules/domain/proxy_domain_rule.dart';
 import '../../subscriptions/application/subscriptions_controller.dart';
+import '../../subscriptions/domain/source_sync_status.dart';
 import '../domain/vpn_snapshot.dart';
 import 'native_vpn_transport.dart';
 import 'vpn_controller.dart';
@@ -49,6 +50,8 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
 
   late final StreamSubscription<String> _events;
   late Map<String, String> _sources;
+  Map<String, SourceSyncStatus> _sourceStatuses = const {};
+  Map<String, SourceSyncStatus> get sourceStatuses => _sourceStatuses;
   Timer? _poll;
   String? _nodeVersion;
   String? _lastSummary;
@@ -215,6 +218,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     final sources = _enabledSources();
     if (mapEquals(sources, _sources)) return;
     _sources = sources;
+    _sourceStatuses = const {};
     if (!_stopping && (_active || snapshot.phase == VpnPhase.connecting)) {
       _restart = true;
       _stop();
@@ -327,6 +331,19 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
       }
       _restart = false;
       final running = phase == VpnPhase.running;
+      final reports = state['source_status'] as Map<String, dynamic>?;
+      if (reports != null ||
+          phase == VpnPhase.stopped ||
+          phase == VpnPhase.failed) {
+        _sourceStatuses = Map.unmodifiable({
+          if (reports != null)
+            for (final entry in reports.entries)
+              if (_sources.containsKey(entry.key))
+                entry.key: SourceSyncStatus.fromJson(
+                  entry.value as Map<String, dynamic>,
+                ),
+        });
+      }
       _measuring = state['measuring'] == true;
       final progress = state['progress'] as Map?;
       _progress = null;

@@ -102,6 +102,7 @@ func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rul
 // A scan owns both its result channel and its private history. The service
 // loop is the sole writer of the selector and discards canceled channels.
 type scanEvent struct {
+	report  portable.ScanReport
 	first   *selection.Candidate
 	result  session.Outcome
 	samples *probe.History
@@ -114,7 +115,7 @@ type linuxScan struct {
 	done    chan struct{}
 }
 
-func startScan(parent context.Context, network string, groups []session.SourceNodes, history *probe.History, tester probe.Prober) *linuxScan {
+func startScan(parent context.Context, network string, groups []session.SourceNodes, history *probe.History, tester probe.Prober, plan portable.ScanPlan) *linuxScan {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	// At most one early exit and one final result. Teardown never waits on a reader.
 	job := &linuxScan{updates: make(chan scanEvent, 2), cancel: cancel, done: make(chan struct{})}
@@ -127,8 +128,8 @@ func startScan(parent context.Context, network string, groups []session.SourceNo
 		first := &portable.FirstVerified{Prober: tester, Network: network, Round: round, Ready: func(n selection.Candidate) {
 			job.updates <- scanEvent{first: &n}
 		}}
-		outcome, err := session.Run(ctx, groups, session.Params{NetworkID: network, RoundID: round, Concurrency: 16}, samples, first)
-		job.updates <- scanEvent{result: outcome, samples: samples, err: err}
+		outcome, report, err := portable.Scan(ctx, groups, session.Params{NetworkID: network, RoundID: round, Concurrency: 16}, samples, first, plan)
+		job.updates <- scanEvent{report: report, result: outcome, samples: samples, err: err}
 	}()
 	return job
 }
@@ -159,6 +160,7 @@ func (c *connection) applyScan(ctx context.Context, update scanEvent) bool {
 	} else {
 		next = portable.Selection(c.current, update.result)
 		next.FinishView(c.current)
+		next.ApplyReport(update.report)
 		next.Message = c.current.Message
 		best = update.result.Selected
 	}

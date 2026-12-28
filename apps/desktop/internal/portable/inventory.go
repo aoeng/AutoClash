@@ -37,6 +37,7 @@ type Progress struct {
 }
 
 type View struct {
+	Failed   map[string]bool
 	Nodes    []selection.Candidate
 	Progress Progress
 }

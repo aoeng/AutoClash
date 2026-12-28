@@ -19,6 +19,7 @@ type probeUpdate struct {
 type measurement struct {
 	sweepProgress
 	Pending        int                     `json:"pending,omitempty"`
+	Deferred       int                     `json:"deferred,omitempty"`
 	InventoryDelta bool                    `json:"inventory_delta,omitempty"`
 	Removed        []string                `json:"removed,omitempty"`
 	Tests          map[string]probeUpdate  `json:"tests,omitempty"`

@@ -13,6 +13,7 @@ enum _ProbeStatus {
   passed('通过'),
   failed('失败'),
   queued('排队中'),
+  deferred('暂缓测速'),
   testing('测速中'),
   unavailable('不可用'),
   blocked('黑名单'),
@@ -28,6 +29,7 @@ enum _ProbeStatus {
         'failed' => failed,
         'unavailable' => unavailable,
         'queued' => queued,
+        'deferred' => deferred,
         'blocked' => blocked,
         'backoff' => backoff,
         _ => node.passed ? passed : failed,
@@ -440,6 +442,7 @@ class _MeasurementRow extends StatelessWidget {
     final latency = live?.latencyMs ?? node.latencyMs;
     final summary = switch (status) {
       _ProbeStatus.queued => '等待测速',
+      _ProbeStatus.deferred => '来源可用率低 · 暂缓测速',
       _ProbeStatus.blocked => '黑名单 · 已跳过',
       _ProbeStatus.testing => '正在测试 HTTPS',
       _ProbeStatus.unavailable => '连续失败 · 等待复检',

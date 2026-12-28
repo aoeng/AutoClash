@@ -101,7 +101,7 @@ func start(fd int64, port int, home, request string, protector Protector) string
 	current = c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.refresh(req.NoCDN)
+	c.refresh(req.NoCDN, false)
 	return encode(c.state.Summary())
 }
 
@@ -190,7 +190,7 @@ func Command(request string) string {
 		if len(c.sources) == 0 {
 			return c.reject("请先启用订阅")
 		}
-		c.refresh(req.NoCDN)
+		c.refresh(req.NoCDN, true)
 	case "cancel":
 		if c.cancel != nil {
 			c.state.Inventory, c.state.Version = c.previous, rand.Text()
@@ -210,7 +210,7 @@ func (c *connection) reject(message string) string {
 	return encode(state.Summary())
 }
 
-func (c *connection) refresh(noCDN bool) {
+func (c *connection) refresh(noCDN, manual bool) {
 	if c.cancel != nil || len(c.sources) == 0 {
 		return
 	}
@@ -222,6 +222,7 @@ func (c *connection) refresh(noCDN bool) {
 	c.state.Message = "正在刷新订阅"
 	c.previous = c.state.Inventory
 	previous := c.feeds
+	plan := portable.ScanPlan{Manual: manual, Previous: c.state.Sources}
 	show := func(view portable.View) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -257,7 +258,8 @@ func (c *connection) refresh(noCDN bool) {
 				c.acceptFirst(ctx, n, fields[n.ID])
 			}}
 		}
-		result, err := session.Run(ctx, groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6}, history, prober)
+		plan.Failed = batch.View.Failed
+		result, report, err := portable.Scan(ctx, groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6}, history, prober, plan)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.round != round {
@@ -267,6 +269,9 @@ func (c *connection) refresh(noCDN bool) {
 			c.feeds = batch.Feeds
 		}
 		c.finishRound(ctx, err, result, history, outbounds, incomplete)
+		if c.history == history {
+			c.state.ApplyReport(report)
+		}
 	})
 }
 

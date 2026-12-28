@@ -25,7 +25,7 @@ type sweepProgress struct {
 func (a *adaptiveSession) hasUnmeasured(now time.Time) bool {
 	for _, src := range a.request.Sources {
 		item := a.inventory[src.ID]
-		if !freshSample(item.updated, now) {
+		if !freshSample(item.updated, now) || item.review.LowRounds > 0 && !item.needsReview(now, time.Time{}) {
 			continue
 		}
 		for _, node := range item.nodes {
@@ -111,7 +111,7 @@ func spreadSources(due []session.AggregatedNode, limit int) []session.Aggregated
 }
 
 func (r backgroundResult) continuing() bool {
-	return r.sweep.Total > 0 && r.sweep.Checked < r.sweep.Total && !r.failed
+	return !r.failed && (r.more || r.sweep.Total > 0 && r.sweep.Checked < r.sweep.Total)
 }
 
 // Saved reports are always checkpoints. Only the live copy advertises

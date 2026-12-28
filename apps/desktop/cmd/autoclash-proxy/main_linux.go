@@ -220,7 +220,7 @@ func serve(parent context.Context, conn net.Conn) {
 			active.current.Measuring = false
 		}
 	}
-	rescan := func() {
+	rescan := func(manual bool) {
 		if scan != nil || active == nil {
 			return
 		}
@@ -231,7 +231,7 @@ func serve(parent context.Context, conn net.Conn) {
 		}
 		active.current.Show(active.view)
 		tester := portable.Watch(&engineProbe{client: active.engine.Client}, active.view, newPreview())
-		scan = startScan(ctx, active.network, active.groups, history, tester)
+		scan = startScan(ctx, active.network, active.groups, history, tester, portable.ScanPlan{Manual: manual, Previous: active.current.Sources, Failed: active.view.Failed})
 		events = scan.updates
 		active.current.Measuring = true
 	}
@@ -305,7 +305,7 @@ func serve(parent context.Context, conn net.Conn) {
 				continue
 			}
 			if choice == "DIRECT" {
-				active.current = state{State: "direct", Tunnel: true}
+				active.current = state{State: "direct", Tunnel: true, Sources: active.current.Sources}
 				active.best = selection.Candidate{}
 			} else {
 				// Only the still-selected, previously verified outlet can be
@@ -318,7 +318,7 @@ func serve(parent context.Context, conn net.Conn) {
 				active.current.Message = "部分来源或节点未能载入"
 			}
 			active.feeds, active.groups, active.view = batch.Feeds, batch.Groups, batch.View
-			rescan()
+			rescan(true)
 			emit(active.current)
 		case event := <-events:
 			if !active.applyScan(ctx, event) {
@@ -341,7 +341,7 @@ func serve(parent context.Context, conn net.Conn) {
 			}
 			active = ready
 			previews = nil
-			rescan()
+			rescan(false)
 			exited = active.engine.Done
 			emit(active.current)
 		case request := <-commands:

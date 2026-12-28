@@ -469,6 +469,53 @@ void main() {
     finish();
   });
 
+  testWidgets('窄屏展示已测可用率、延迟、最近成功与降频状态', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 680);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    setup();
+    subscriptions.addManualSource('https://example.com/private-path');
+    final id = subscriptions.sources.single.id;
+    await start(tester);
+    host.link.emit({
+      ...active,
+      'background': {
+        'stage': 'done',
+        'completed': 30,
+        'total': 20000,
+        'deferred': 19970,
+        'source_status': {
+          id: {
+            'count': 20000,
+            'tested': 30,
+            'passed': 1,
+            'average_ms': 210,
+            'last_success': '2026-12-24T10:00:00Z',
+            'review_at': '2026-12-24T10:30:00Z',
+            'low_rounds': 3,
+            'reduced': true,
+          },
+        },
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildDarkTheme(),
+        home: SubscriptionsPage(controller: subscriptions, windows: controller),
+      ),
+    );
+    expect(find.textContaining('可用率 3.3%'), findsOneWidget);
+    expect(find.textContaining('平均 210 ms'), findsOneWidget);
+    expect(find.textContaining('最近成功'), findsOneWidget);
+    expect(find.textContaining('已降频'), findsOneWidget);
+    expect(find.textContaining('private-path'), findsNothing);
+    expect(controller.background.deferred, 19970);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    finish();
+  });
+
   testWidgets('订阅失败详情按需显示，列表与详情均隐藏手动 URL', (tester) async {
     setup();
     subscriptions.addManualSource('https://example.com/private-path');

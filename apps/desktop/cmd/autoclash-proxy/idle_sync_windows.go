@@ -146,7 +146,7 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 		if !force && pending != nil && !more {
 			more = a.hasUnmeasured(time.Now())
 		}
-		if !more {
+		if !more || !force && a.restAfterBatch(time.Now()) {
 			break
 		}
 		pending = nil

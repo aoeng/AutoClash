@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"autoclash/apps/desktop/internal/core"
+	"autoclash/apps/desktop/internal/feedquality"
 	"autoclash/apps/desktop/internal/probe"
 	"autoclash/apps/desktop/internal/routing"
 	"autoclash/apps/desktop/internal/session"
@@ -32,6 +33,7 @@ const (
 )
 
 type sourceInventory struct {
+	review     feedquality.Review
 	failures   int
 	reason     string
 	nodes      []subscription.RuntimeNode
@@ -90,6 +92,7 @@ type adaptiveSession struct {
 }
 
 type backgroundResult struct {
+	more        bool
 	sweep       sweepProgress
 	since       time.Time
 	latencyOnly bool
@@ -117,7 +120,7 @@ func newAdaptive(request command, rules []routing.Rule, path *physicalPath, netw
 			if !exists {
 				continue
 			}
-			item := sourceInventory{failed: meta.Failed, failures: min(6, max(0, meta.Failures))}
+			item := sourceInventory{failed: meta.Failed, failures: min(6, max(0, meta.Failures)), review: meta.Review.Restore(now)}
 			switch meta.Reason {
 			case "format", "http", "timeout", "network", "address", "blocked_dns", "size":
 				item.reason = meta.Reason
@@ -233,8 +236,11 @@ func (a *adaptiveSession) hasDueNodes(now time.Time) bool {
 		if !freshSample(item.updated, now) {
 			continue
 		}
+		dueReview := item.needsReview(now, time.Time{})
 		for _, node := range item.nodes {
-			if !a.request.Policy.Blocked[node.Node.Fingerprint] && !now.Before(a.health[node.Node.Fingerprint].next) {
+			id := node.Node.Fingerprint
+			h := a.health[id]
+			if !a.request.Policy.Blocked[id] && (dueReview || !now.Before(h.next) && (item.review.LowRounds == 0 || h.check != nil || a.request.Policy.Favorites[id])) {
 				return true
 			}
 		}
@@ -309,6 +315,7 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 type probeOptions struct {
 	since                time.Time
 	discover             bool
+	stocked              bool
 	policy               nodePolicy
 	pool                 *probePool
 	ranks                map[string]int
@@ -322,7 +329,7 @@ func (o probeOptions) batchLimit() int {
 	if o.force {
 		return initializationBatch
 	}
-	if o.discover {
+	if o.discover && !o.stocked {
 		return 384
 	}
 	if o.reduced || o.first && (o.refresh || o.stopped) {
@@ -339,7 +346,7 @@ func (o probeOptions) params(network, round string) session.Params {
 		p.FirstSuccessWindow = 200 * time.Millisecond
 	} else if o.force {
 		p.Concurrency = windowsProbeConcurrency
-	} else if o.discover {
+	} else if o.discover && !o.stocked {
 		p.Concurrency = 20
 	} else if o.reduced {
 		p.Concurrency = 2
@@ -349,9 +356,9 @@ func (o probeOptions) params(network, round string) session.Params {
 
 func runBackground(ctx context.Context, binary string, sources []source, network string,
 	inventory map[string]sourceInventory, health map[string]healthSample, priority map[string]bool,
-	options probeOptions, heavyAllowed *atomic.Bool, history *probe.History, emit func(measurement)) backgroundResult {
+	options probeOptions, heavyAllowed *atomic.Bool, history *probe.History, emit func(measurement)) (result backgroundResult) {
 	idle, force, refresh := options.idle, options.force, options.refresh
-	result := backgroundResult{inventory: inventory, health: health, round: newRequestID(), latencyOnly: options.first}
+	result = backgroundResult{inventory: inventory, health: health, round: newRequestID(), latencyOnly: options.first}
 	path := physicalFrom(ctx)
 	now := time.Now()
 	failed := 0
@@ -375,7 +382,11 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 		options.since = now
 	}
 	result.since = options.since
-	due, progress := pendingBatch(session.Aggregate(groups), health, &options, now)
+	nodes := session.Aggregate(groups)
+	started := time.Now()
+	options.stocked = enoughHealthy(health, options.policy, started)
+	plan := planQuality(nodes, inventory, health, options.policy, options.since, started)
+	due, progress := plan.candidates(nodes, inventory, health, &options, started)
 	orderProbes(due, options, network, history, health, now)
 	if force || options.discover || options.first {
 		due = spreadSources(due, options.batchLimit())
@@ -397,6 +408,21 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 			send(m)
 		}
 	}
+	defer func() {
+		if result.failed || ctx.Err() != nil {
+			return
+		}
+		at := time.Now()
+		rememberSuccess(inventory, health, due)
+		partial := plan.commit(inventory, health, at)
+		if force && result.sweep.Checked == result.sweep.Total {
+			restoreRecovered(inventory, health, options.policy, options.since)
+		}
+		if !force && len(plan.pending) > 0 {
+			view := adaptiveSession{request: command{Sources: sources, Policy: options.policy}, inventory: inventory, health: health}
+			result.more = partial || view.hasUnmeasured(at)
+		}
+	}()
 	outbounds := prepareBackgroundOutbounds(ctx, due, originals, health, options, emit)
 	if len(outbounds) == 0 || ctx.Err() != nil {
 		return result
@@ -614,7 +640,7 @@ func (s *sourceStream) receive(ctx context.Context, inventory map[string]sourceI
 			return false
 		}
 		s.remaining--
-		inventory[result.id] = result.item
+		acceptDownload(inventory, result.id, result.item)
 		if result.item.failures > 0 {
 			s.failed++
 		}
@@ -724,7 +750,7 @@ func (a *adaptiveSession) snapshot(now time.Time) (*recoverySnapshot, []session.
 	snapshot.Sources = make(map[string]sourceSchedule)
 	for _, src := range a.request.Sources {
 		item := a.inventory[src.ID]
-		meta := sourceSchedule{SourceKey: recoverySourceKey([]source{src}), Failures: item.failures, Reason: item.reason, Updated: item.updated, Next: item.next, Failed: item.failed}
+		meta := sourceSchedule{Review: item.review, SourceKey: recoverySourceKey([]source{src}), Failures: item.failures, Reason: item.reason, Updated: item.updated, Next: item.next, Failed: item.failed}
 		if freshSample(item.updated, now) {
 			meta.Validators = item.validators
 		}
@@ -828,6 +854,9 @@ func (a *adaptiveSession) measurement(plan groupPlan, now time.Time, stage, mess
 			row.Status = "queued"
 			if a.request.Policy.Blocked[id] {
 				row.Status = "blocked"
+			} else if !a.request.Policy.Favorites[id] && deferredBySources(item.SourceIDs, a.inventory) {
+				row.Status = "deferred"
+				result.Deferred++
 			} else {
 				result.Pending++
 			}

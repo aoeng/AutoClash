@@ -7,12 +7,15 @@ import 'package:flutter/foundation.dart';
 import '../../rules/application/rules_controller.dart';
 import '../../rules/domain/proxy_domain_rule.dart';
 import '../../subscriptions/application/subscriptions_controller.dart';
+import '../../subscriptions/domain/source_sync_status.dart';
 import '../domain/node_measurement.dart';
 import '../domain/node_policy.dart';
 import '../domain/session_rates.dart';
 import '../domain/vpn_snapshot.dart';
 import 'vpn_controller.dart';
 import 'windows_host.dart';
+
+export '../../subscriptions/domain/source_sync_status.dart';
 
 typedef _Policy = ({
   List<ProxyDomainRule> rules,
@@ -25,44 +28,6 @@ class DiagnosticEvent {
   DiagnosticEvent(this.message) : at = DateTime.now();
   final DateTime at;
   final String message;
-}
-
-class SourceSyncStatus {
-  SourceSyncStatus.fromJson(Map<String, dynamic> raw)
-    : updated = _time(raw['updated']),
-      failed = _time(raw['failed']),
-      next = _time(raw['next']),
-      count = raw['count'] as int? ?? 0,
-      tested = raw['tested'] as int? ?? 0,
-      passed = raw['passed'] as int? ?? 0,
-      failures = raw['failures'] as int? ?? 0,
-      average = raw['average_ms'] as int? ?? 0,
-      score = raw['score'] as int?,
-      reason = raw['reason'] as String?;
-
-  final int passed, failures, average, tested;
-  final int? score;
-  final String? reason;
-  String? get advice => switch (reason) {
-    'format' => '未解析到支持的节点，请检查订阅格式或更换来源',
-    'blocked_dns' => '订阅域名解析到私网或虚拟地址，请检查其他 VPN 的 DNS 设置后重试',
-    'address' => '地址或跳转不符合要求，请检查 HTTPS 链接',
-    'http' => '订阅服务器拒绝请求或返回错误，请确认链接仍有效',
-    'size' => '订阅文件过大，请改用较小的节点清单',
-    'timeout' => '刷新超时，请检查网络或等待自动重试',
-    'network' => '下载失败，请检查网络与 DNS 后重试',
-    _ => null,
-  };
-
-  final DateTime? updated;
-  final DateTime? failed;
-  final DateTime? next;
-  final int count;
-
-  static DateTime? _time(Object? value) {
-    if (value is! String || value.startsWith('0001-')) return null;
-    return DateTime.tryParse(value)?.toLocal();
-  }
 }
 
 class WindowsNodeGroup {

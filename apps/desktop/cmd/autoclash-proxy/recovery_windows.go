@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"autoclash/apps/desktop/internal/core"
+	"autoclash/apps/desktop/internal/feedquality"
 	"autoclash/apps/desktop/internal/session"
 	"autoclash/apps/desktop/internal/storage"
 	"autoclash/apps/desktop/internal/subscription"
@@ -47,6 +48,7 @@ type probeSchedule struct {
 }
 
 type sourceSchedule struct {
+	Review     feedquality.Review      `json:"quality,omitzero"`
 	SourceKey  string                  `json:"source_key,omitempty"`
 	Failures   int                     `json:"failures,omitempty"`
 	Reason     string                  `json:"reason,omitempty"`

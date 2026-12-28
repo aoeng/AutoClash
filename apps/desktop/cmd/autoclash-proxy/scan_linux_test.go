@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"autoclash/apps/desktop/internal/portable"
 	"autoclash/apps/desktop/internal/probe"
 	"autoclash/apps/desktop/internal/session"
 	"autoclash/apps/desktop/internal/subscription"
@@ -31,7 +32,7 @@ func TestLinuxScanFirstExitAndCancellation(t *testing.T) {
 		history := probe.NewHistory(20)
 		tester := delayedProbe{make(chan struct{})}
 		ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
-		scan := startScan(ctx, "network", groups, history, tester)
+		scan := startScan(ctx, "network", groups, history, tester, portable.ScanPlan{})
 		initial := <-scan.updates
 		if initial.first == nil || initial.first.ID != "early" || initial.first.NetworkID != "network" {
 			stop()

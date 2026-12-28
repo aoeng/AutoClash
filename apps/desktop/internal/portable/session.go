@@ -42,19 +42,20 @@ type Command struct {
 }
 
 type State struct {
-	Inventory   []selection.Candidate `json:"-"`
-	Progress    *Progress             `json:"progress,omitempty"`
-	Version     string                `json:"nodes_version,omitempty"`
-	Count       int                   `json:"node_count,omitempty"`
-	Offset      *int                  `json:"offset,omitempty"`
-	State       string                `json:"state"`
-	Message     string                `json:"message,omitempty"`
-	Tunnel      bool                  `json:"tunnel"`
-	Nodes       []selection.Candidate `json:"nodes,omitempty"`
-	Node        *selection.Candidate  `json:"node,omitempty"`
-	Manual      bool                  `json:"manual,omitempty"`
-	Measuring   bool                  `json:"measuring,omitempty"`
-	SystemProxy bool                  `json:"system_proxy,omitempty"`
+	Sources     map[string]SourceStatus `json:"source_status,omitempty"`
+	Inventory   []selection.Candidate   `json:"-"`
+	Progress    *Progress               `json:"progress,omitempty"`
+	Version     string                  `json:"nodes_version,omitempty"`
+	Count       int                     `json:"node_count,omitempty"`
+	Offset      *int                    `json:"offset,omitempty"`
+	State       string                  `json:"state"`
+	Message     string                  `json:"message,omitempty"`
+	Tunnel      bool                    `json:"tunnel"`
+	Nodes       []selection.Candidate   `json:"nodes,omitempty"`
+	Node        *selection.Candidate    `json:"node,omitempty"`
+	Manual      bool                    `json:"manual,omitempty"`
+	Measuring   bool                    `json:"measuring,omitempty"`
+	SystemProxy bool                    `json:"system_proxy,omitempty"`
 }
 
 // Summary keeps status polling independent of the size of the inventory.
@@ -188,6 +189,7 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 		}()
 	}
 	incomplete := false
+	failed := map[string]bool{}
 	for i := range sources {
 		select {
 		case <-ctx.Done():
@@ -197,6 +199,7 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 				return RefreshResult{Incomplete: true}
 			}
 			if update.err != nil {
+				failed[update.src.ID] = true
 				incomplete = true
 			} else {
 				feeds[update.src] = update.feed
@@ -211,6 +214,7 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 	incomplete = incomplete || truncated
 	aggregated := session.Aggregate(groups)
 	view := NewView(groups, "preparing", 0, len(aggregated))
+	view.Failed = failed
 	if publish != nil {
 		publish(view)
 	}

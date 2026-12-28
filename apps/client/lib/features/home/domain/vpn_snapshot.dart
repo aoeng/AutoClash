@@ -33,6 +33,7 @@ class ProxyNode {
 
   String get latencyLabel => switch (probeStatus) {
     'queued' => '排队中',
+    'deferred' => '暂缓测速',
     'testing' => '测速中',
     'failed' => '不可用',
     _ => latencyMs == null ? '—' : '$latencyMs ms',

@@ -88,7 +88,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         Widget row(SubscriptionSource source) => _SourceRow(
           key: ValueKey(source.id),
           source: source,
-          status: source.enabled ? windows?.sourceStatuses[source.id] : null,
+          status: source.enabled
+              ? windows?.sourceStatuses[source.id] ??
+                    native?.sourceStatuses[source.id]
+              : null,
           allowRename:
               windows != null && controls is PreviewSubscriptionsController,
           onToggle: widget.controller.setEnabled,
@@ -373,16 +376,17 @@ class _SyncStatus extends StatelessWidget {
         (lastUpdated == null || !lastFailure.isBefore(lastUpdated));
     final lines = [
       if (lastUpdated != null) '最近更新 ${_time(lastUpdated)} · $count 个节点',
-      if (quality case final q? when q.score != null && q.count > 0)
-        '可用 ${q.passed}/${q.count} · ${q.average > 0
-            ? "平均 ${q.average} ms · 评分 ${q.score}/100"
-            : q.tested > 0
-            ? "已测 ${q.tested} 个 · 评分 ${q.score}/100"
-            : "等待测速"}',
+      if (quality case final q? when q.count > 0) ...[
+        q.description,
+        if (q.tested > 0) '${q.passed}/${q.tested} 通过 · 共 ${q.count} 个节点',
+        if (q.score != null) '评分 ${q.score}/100',
+        if (q.reduced) '连续三轮抽测可用率低于 5%',
+        if (q.reviewAt case final retry?) '复测 ${_time(retry)}',
+      ],
       if (hasFailed)
         '刷新失败 ${_time(lastFailure)} · 连续 ${quality?.failures ?? 1} 次',
       if (hasFailed && quality?.advice != null) quality!.advice!,
-      if (lastUpdated == null && !hasFailed) '等待刷新',
+      if (lastUpdated == null && !hasFailed && count == 0) '等待刷新',
       if (next case final due?)
         if (due.isAfter(DateTime.now()))
           '${hasFailed ? '下次重试' : '预计刷新'} ${_time(due)}'
@@ -632,35 +636,38 @@ class _SourceRow extends StatelessWidget {
                       const SizedBox(width: 14),
                     ],
                     Expanded(
-                      child: Text(
-                        source.name,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            source.name,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          if (q != null && q.count > 0) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              q.description,
+                              style: TextStyle(
+                                color: q.reduced ? p.warnInk : p.mutedInk,
+                                fontSize: 12,
+                                height: 1.5,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    if (source.enabled && q != null) ...[
-                      if (wide && q.updated != null)
-                        Text(
-                          q.tested > 0
-                              ? '${q.passed}/${q.tested} 通过 · ${(100 * q.passed / q.tested).round()}%'
-                              : '${q.count} 节点',
-                          style: mono.copyWith(color: p.mutedInk),
-                        ),
-                      if (failed) ...[
-                        const SizedBox(width: 12),
-                        const Icon(Icons.error_outline_rounded, size: 15),
-                        const SizedBox(width: 5),
-                        const Text('失败', style: TextStyle(fontSize: 12)),
-                      ] else if (!wide && q.updated != null)
-                        Text(
-                          '${q.count}',
-                          style: mono.copyWith(color: p.mutedInk),
-                        ),
+                    if (failed) ...[
+                      const SizedBox(width: 6),
+                      const Icon(Icons.error_outline_rounded, size: 15),
+                      const SizedBox(width: 5),
+                      const Text('失败', style: TextStyle(fontSize: 12)),
                     ],
                     const SizedBox(width: 8),
                     Icon(
