@@ -9,6 +9,10 @@ on:
         description: Also build unsigned Apple candidates
         type: boolean
         default: false
+      ios_only:
+        description: Only build and verify the unsigned iOS developer archive
+        type: boolean
+        default: false
       draft:
         description: Create a desktop release draft from an existing version tag
         type: boolean
@@ -46,6 +50,7 @@ jobs:
 
   check:
     name: Windows x64
+    if: ${{ !inputs.ios_only }}
     needs: version
     runs-on: windows-latest
     timeout-minutes: 35
@@ -144,7 +149,7 @@ jobs:
   ui:
     name: Flutter interaction captures
     needs: version
-    if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main' && !inputs.ios_only
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -181,6 +186,7 @@ jobs:
 
   linux:
     name: Linux x64
+    if: ${{ !inputs.ios_only }}
     needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -217,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.apple && '[{"os":"ubuntu-24.04","target":"android"},{"os":"macos-latest","target":"apple"}]' || '[{"os":"ubuntu-24.04","target":"android"}]') }}
+        include: ${{ fromJSON(inputs.ios_only && '[{"os":"macos-26-intel","target":"apple"}]' || inputs.apple && '[{"os":"ubuntu-24.04","target":"android"},{"os":"macos-latest","target":"apple"}]' || '[{"os":"ubuntu-24.04","target":"android"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -291,18 +297,36 @@ jobs:
           compression-level: 0
           retention-days: 7
       - if: matrix.target == 'apple'
-        name: Build unsigned Apple hosts with PacketTunnel
+        name: Build and verify unsigned iOS host with PacketTunnel
+        env:
+          NAME: ${{ needs.version.outputs.name }}
         run: |
+          set -euo pipefail
           bash apps/client/ios/AppleVPN/build-engine.sh
           cd apps/client
           flutter build ios --release --no-codesign
+          app=build/ios/iphoneos/Runner.app
+          ext="$app/PlugIns/PacketTunnel.appex"
+          read_key() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist"; }
+          test "$(read_key "$ext" AutoClashEngine)" = Mobile
+          test "$(read_key "$app" CFBundleIdentifier).PacketTunnel" = "$(read_key "$ext" CFBundleIdentifier)"
+          test "$(read_key "$ext" NSExtension:NSExtensionPointIdentifier)" = com.apple.networkextension.packet-tunnel
+          for bundle in "$app" "$ext"; do
+            test "AutoClash-$(read_key "$bundle" CFBundleShortVersionString)-$(read_key "$bundle" CFBundleVersion)" = "$NAME"
+            xcrun lipo "$bundle/$(read_key "$bundle" CFBundleExecutable)" -verify_arch arm64
+          done
+          ditto -c -k --keepParent "$app" ../../AutoClash-ios-unsigned.zip
+          cd ../..
+          shasum -a 256 AutoClash-ios-unsigned.zip > AutoClash-ios-unsigned.zip.sha256
+      - if: matrix.target == 'apple' && !inputs.ios_only
+        name: Build unsigned macOS host with PacketTunnel
+        working-directory: apps/client
+        run: |
           flutter build macos --release --config-only
           xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/mac" \
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO ARCHS="arm64 x86_64" build
-          test -d build/ios/iphoneos/Runner.app/PlugIns/PacketTunnel.appex
           (cd ../.. && bash scripts/verify-macos.sh "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app")
-          ditto -c -k --keepParent build/ios/iphoneos/Runner.app ../../AutoClash-ios-unsigned.zip
           ditto -c -k --keepParent "$RUNNER_TEMP/mac/Build/Products/Release/AutoClash.app" ../../AutoClash-macos-unsigned.zip
       - if: matrix.target == 'apple'
         uses: actions/upload-artifact@v4
