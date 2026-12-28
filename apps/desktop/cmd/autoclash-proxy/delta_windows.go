@@ -39,12 +39,46 @@ func (s *statusStream) detailsFor(m *measurement) *measurement {
 	return &full
 }
 
+// A delta is only valid between consecutive subscription snapshots on
+// the same ordered stream. A late subscriber, new round or final report
+// always gets a full baseline. Never mutate the owner's full inventory.
+func inventoryFrame(previous, next *measurement) *measurement {
+	if previous == nil || next == nil || previous.Stage != "subscriptions" || next.Stage != "subscriptions" ||
+		previous.Sources == nil || next.Sources == nil || previous.Total != next.Total ||
+		previous.Completed >= next.Completed || len(previous.Nodes) == 0 {
+		return next
+	}
+	byID := make(map[string]*measurementNode, len(previous.Nodes))
+	for i := range previous.Nodes {
+		row := &previous.Nodes[i]
+		byID[row.ID] = row
+	}
+	frame := *next
+	frame.InventoryDelta, frame.Nodes = true, nil
+	for i := range next.Nodes {
+		row := &next.Nodes[i]
+		if old := byID[row.ID]; old == nil || !reflect.DeepEqual(old, row) {
+			frame.Nodes = append(frame.Nodes, *row)
+		}
+		delete(byID, row.ID)
+	}
+	for _, old := range previous.Nodes {
+		if byID[old.ID] != nil {
+			frame.Removed = append(frame.Removed, old.ID)
+		}
+	}
+	return &frame
+}
+
 func (s *statusStream) progress(current state) state {
+	previous := s.previous.Background
 	s.previous.Background = current.Background
 	if current.Background != nil && current.Background.Sources != nil {
 		s.inventory = current.Background
 	}
-	if !s.details && current.Background != nil {
+	if s.details {
+		current.Background = inventoryFrame(previous, current.Background)
+	} else if current.Background != nil {
 		summary := *current.Background
 		summary.Nodes, summary.Tests = nil, nil
 		current.Background = &summary

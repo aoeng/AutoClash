@@ -96,8 +96,9 @@ class _MeasurementResultsState extends State<MeasurementResults> {
       final live = widget.tests[node.id];
       final status = _ProbeStatus.of(node, live);
       if (status == _ProbeStatus.passed) ready++;
-      if (status == _ProbeStatus.queued || status == _ProbeStatus.testing)
+      if (status == _ProbeStatus.queued || status == _ProbeStatus.testing) {
         pending++;
+      }
       if (status == _ProbeStatus.unavailable) {
         unavailable++;
         if (_status == null && query.isEmpty && _mark == null) return false;
@@ -226,6 +227,7 @@ class _MeasurementResultsState extends State<MeasurementResults> {
               if (windows == null || id == null) return row;
               final mark = policy.markOf(id);
               return Row(
+                key: ValueKey(id),
                 children: [
                   Expanded(child: row),
                   PopupMenuButton<NodeMark>(

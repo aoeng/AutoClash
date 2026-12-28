@@ -70,47 +70,52 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     if (_disposed || !hasMoreNodes || _loading) return;
     final version = _nodeVersion;
     final previous = snapshot.nodes;
-    final offset = _replacePage ? 0 : previous.length;
+    final replace = _replacePage;
+    final loaded = <ProxyNode>[if (!replace) ...previous];
+    // Keep every visible page until its replacement is ready. Do not publish
+    // partial pages or mix two versions when a new scan overtakes the read.
+    final target = replace
+        ? previous.length.clamp(1, _nodeCount)
+        : previous.length + 1;
     _loading = true;
     _pageError = false;
     notifyListeners();
     try {
-      final response = await host
-          .command(
-            jsonEncode({
-              'action': 'nodes',
-              'nodes_version': version,
-              'offset': offset,
-            }),
-          )
-          .timeout(const Duration(seconds: 12));
-      if (_disposed ||
-          version != _nodeVersion ||
-          !_active ||
-          _stopping ||
-          !identical(previous, snapshot.nodes)) {
-        return;
-      }
-      final page = jsonDecode(response!) as Map<String, dynamic>;
-      if (page['nodes_version'] != version ||
-          page['offset'] != offset ||
-          !_confirmed(page) ||
-          page['node_count'] != _nodeCount) {
-        throw const FormatException();
-      }
-      final items = page['nodes'] as List;
-      if (items.isEmpty ||
-          items.length > 128 ||
-          offset + items.length > _nodeCount) {
-        throw const FormatException();
+      while (loaded.length < target) {
+        final offset = loaded.length;
+        final response = await host
+            .command(
+              jsonEncode({
+                'action': 'nodes',
+                'nodes_version': version,
+                'offset': offset,
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+        if (_disposed ||
+            version != _nodeVersion ||
+            !_active ||
+            _stopping ||
+            !identical(previous, snapshot.nodes)) {
+          return;
+        }
+        final page = jsonDecode(response!) as Map<String, dynamic>;
+        if (page['nodes_version'] != version ||
+            page['offset'] != offset ||
+            !_confirmed(page) ||
+            page['node_count'] != _nodeCount) {
+          throw const FormatException();
+        }
+        final items = page['nodes'] as List;
+        if (items.isEmpty ||
+            items.length > 128 ||
+            offset + items.length > _nodeCount) {
+          throw const FormatException();
+        }
+        loaded.addAll(items.map((row) => _node(row as Map<String, dynamic>)));
       }
       _replacePage = false;
-      _snapshot = snapshot.copyWith(
-        nodes: List.unmodifiable([
-          if (offset > 0) ...previous,
-          for (final row in items) _node(row as Map<String, dynamic>),
-        ]),
-      );
+      _snapshot = snapshot.copyWith(nodes: List.unmodifiable(loaded));
     } on Object {
       if (!_disposed && version == _nodeVersion) _pageError = true;
     } finally {

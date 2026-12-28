@@ -801,7 +801,9 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				if adaptive.cancel != nil {
 					adaptive.cancel()
 				}
-				current.Background = &measurement{Stage: "subscriptions", Initialization: true}
+				initial := adaptive.measurement(adaptive.plan, time.Now(), "subscriptions", "")
+				initial.Initialization, initial.Completed, initial.Total = true, 0, len(adaptive.request.Sources)
+				current.Background = &initial
 				emit(current)
 				idle, _ := adaptive.activity(ctx, active, time.Now())
 				startBackground(time.Now(), idle)

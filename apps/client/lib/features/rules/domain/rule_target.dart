@@ -105,8 +105,9 @@ class RuleTarget {
       if (rule.port != null && rule.port != port) continue;
       if (rule.isGfwList) {
         final decision = _listDecision(host);
-        if (decision != null)
+        if (decision != null) {
           return (local: false, rule: decision ? rule : null);
+        }
         continue;
       }
       if (rule.domain.isEmpty && rule.process != null) {

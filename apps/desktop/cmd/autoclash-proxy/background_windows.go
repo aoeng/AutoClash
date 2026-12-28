@@ -244,7 +244,7 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 	if a.ready != nil || now.Before(a.next) || len(a.request.Sources) == 0 || !a.path.valid() {
 		return
 	}
-	fast := a.firstScan(now)
+	fast := !a.force && a.firstScan(now)
 	if !idle && len(a.inventory) == 0 && !a.force && !fast {
 		return
 	}

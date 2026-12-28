@@ -83,7 +83,9 @@ class _NodesPageState extends State<NodesPage> {
                     .where(
                       (n) =>
                           (!_lowLatency ||
-                              (n.latencyMs != null && n.latencyMs! <= 100)) &&
+                              (n.selectable &&
+                                  n.latencyMs != null &&
+                                  n.latencyMs! <= 100)) &&
                           (query.isEmpty ||
                               n.name.toLowerCase().contains(query) ||
                               n.region.toLowerCase().contains(query)),
@@ -236,6 +238,7 @@ class _NodesPageState extends State<NodesPage> {
                       final selected =
                           node.selectionId == snapshot.node?.selectionId;
                       return Padding(
+                        key: ValueKey(node.selectionId),
                         padding: EdgeInsets.zero,
                         child: _NodeCard(
                           node: selected ? snapshot.node! : node,

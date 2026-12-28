@@ -7,6 +7,34 @@ import (
 	"autoclash/apps/desktop/internal/subscription"
 )
 
+func TestInventoryFrameKeepsBaselineAndDropsOnlyMissingIDs(t *testing.T) {
+	a, b, c := measurementNode{ID: "a"}, measurementNode{ID: "b"}, measurementNode{ID: "c"}
+	before := measurement{Stage: "subscriptions", Total: 2, Sources: map[string]sourceStatus{}, Nodes: []measurementNode{a, b}}
+	next := before
+	next.Nodes = []measurementNode{a, c}
+	next.Completed = 1
+	delta := inventoryFrame(&before, &next)
+	if !delta.InventoryDelta || len(delta.Nodes) != 1 || delta.Nodes[0].ID != "c" || len(delta.Removed) != 1 || delta.Removed[0] != "b" || len(next.Nodes) != 2 || len(before.Nodes) != 2 {
+		t.Fatal("expected one addition and one removal without changing the baseline")
+	}
+	if inventoryFrame(nil, &next).InventoryDelta || inventoryFrame(&next, &before).InventoryDelta {
+		t.Fatal("a new stream requires a full baseline")
+	}
+}
+
+func TestRetainOnlyMatchingSubscriptions(t *testing.T) {
+	one, two := source{ID: "one", URL: "https://one.example.org"}, source{ID: "two", URL: "https://two.example.org"}
+	s := recoverySnapshot{Sources: map[string]sourceSchedule{
+		one.ID: {SourceKey: recoverySourceKey([]source{one})},
+		two.ID: {SourceKey: recoverySourceKey([]source{two})},
+	}, Nodes: []recoveryNode{{SourceIDs: []string{one.ID, two.ID}}, {SourceIDs: []string{two.ID}}}}
+	two.URL = "https://changed.example.org"
+	sources := []source{one, two}
+	if !s.retainSources(sources, recoverySourceKey(sources)) || len(s.Nodes) != 1 || len(s.Nodes[0].SourceIDs) != 1 || s.Nodes[0].SourceIDs[0] != one.ID || len(s.Sources) != 1 {
+		t.Fatal("a changed subscription must not reuse its cached membership")
+	}
+}
+
 func TestSourceProgressInventoryAndLateViewer(t *testing.T) {
 	now := time.Now()
 	inv := map[string]sourceInventory{}

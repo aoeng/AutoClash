@@ -1151,8 +1151,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
         .toSet();
     _activeSources = enabled;
     _sourceStatuses = Map.unmodifiable({
-      for (final id in keep)
-        if (_sourceStatuses[id] case final status?) id: status,
+      for (final id in keep) id: ?_sourceStatuses[id],
     });
     _measurementRevision++;
     _nextIdleSync = DateTime.now().add(const Duration(minutes: 1));

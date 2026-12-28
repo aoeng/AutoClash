@@ -76,6 +76,55 @@ void main() {
     rules.dispose();
   });
 
+  test('实时测速保留已浏览的所有页，未通过的节点不能选为出口', () async {
+    host.deferred = true;
+    final state = {
+      'state': 'direct',
+      'tunnel': true,
+      'measuring': true,
+      'node_count': 2,
+      'progress': {'stage': 'https', 'completed': 0, 'total': 2},
+      'nodes_version': 'v1',
+    };
+    host.messages.add(jsonEncode(state));
+    void reply(int index, String status) {
+      host.pending.last.complete(
+        jsonEncode({
+          ...state,
+          'offset': index,
+          'nodes': [
+            {...node, 'id': 'n$index', 'probe_status': status},
+          ],
+        }),
+      );
+    }
+
+    for (var i = 0; i < 2; i++) {
+      final task = controller.loadNextPage();
+      reply(i, 'queued');
+      await task;
+    }
+    final before = controller.snapshot.nodes;
+    expect(before, hasLength(2));
+    controller.selectNode(before.first);
+    expect(host.sent.where((e) => e['action'] == 'select'), isEmpty);
+    state['nodes_version'] = 'v2';
+    host.messages.add(jsonEncode(state));
+    expect(controller.snapshot.nodes, same(before));
+    final task = controller.loadNextPage();
+    reply(0, 'testing');
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.snapshot.nodes, same(before));
+    expect(host.sent.last['offset'], 1);
+    reply(1, 'failed');
+    await task;
+    expect(controller.snapshot.nodes.map((n) => n.probeStatus), [
+      'testing',
+      'failed',
+    ]);
+    expect(controller.hasMoreNodes, isFalse);
+  });
+
   test('状态按版本复用，分页只在请求时加载，迟到页不跨轮次', () async {
     host.deferred = true;
     final state = {

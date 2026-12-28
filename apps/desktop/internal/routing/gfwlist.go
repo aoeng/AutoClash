@@ -46,16 +46,29 @@ func AppendGFWList(lines []string, selector string) []string {
 	return lines
 }
 
+var gfwIndex = func() map[string]bool {
+	m := make(map[string]bool, len(gfwDomains)+len(gfwExceptions))
+	for _, host := range gfwDomains {
+		m[host] = true
+	}
+	for _, host := range gfwExceptions {
+		m[host] = false
+	}
+	return m
+}()
+
 func GFWListMatch(host string) (proxy, direct bool) {
-	for _, suffix := range gfwExceptions {
-		if host == suffix || isSubdomain(host, suffix) {
-			return false, true
+	for {
+		if route, ok := gfwIndex[host]; ok {
+			if !route {
+				return false, true
+			}
+			proxy = true
 		}
-	}
-	for _, suffix := range gfwDomains {
-		if host == suffix || isSubdomain(host, suffix) {
-			return true, false
+		_, suffix, ok := strings.Cut(host, ".")
+		if !ok {
+			return proxy, false
 		}
+		host = suffix
 	}
-	return false, false
 }

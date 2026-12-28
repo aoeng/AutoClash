@@ -17,6 +17,8 @@ type probeUpdate struct {
 }
 
 type measurement struct {
+	InventoryDelta bool                    `json:"inventory_delta,omitempty"`
+	Removed        []string                `json:"removed,omitempty"`
 	Tests          map[string]probeUpdate  `json:"tests,omitempty"`
 	Sources        map[string]sourceStatus `json:"source_status,omitempty"`
 	Initialization bool                    `json:"initialization,omitempty"`
@@ -115,8 +117,9 @@ func runMeasurement() {
 			(progress.Completed < last.Completed || progress.Completed != int64(progress.Total) && time.Since(lastUpdate) < 150*time.Millisecond) {
 			return
 		}
+		frame := inventoryFrame(&last, &progress)
 		last, lastUpdate = progress, time.Now()
-		if output.Encode(progress) != nil {
+		if output.Encode(frame) != nil {
 			cancel()
 		}
 	}

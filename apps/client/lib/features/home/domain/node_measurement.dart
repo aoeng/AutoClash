@@ -94,6 +94,30 @@ class MeasurementSnapshot {
     Map<String, LiveProbe> previousTests = const {},
   }) {
     final stage = MeasurementStage.values.byName(json['stage'] as String);
+    List<NodeMeasurement> decodeRows() {
+      final incoming = json['nodes'] as List?;
+      if (json['inventory_delta'] == true) {
+        final removed = (json['removed'] as List? ?? const []).toSet();
+        if (removed.isEmpty && (incoming == null || incoming.isEmpty)) {
+          return previous;
+        }
+        final indexed = <String, NodeMeasurement>{
+          for (final row in previous)
+            if (row.id != null && !removed.contains(row.id)) row.id!: row,
+        };
+        for (final item in incoming ?? const []) {
+          final row = NodeMeasurement.fromJson(item as Map<String, dynamic>);
+          indexed[row.id!] = row;
+        }
+        return List.unmodifiable(indexed.values);
+      }
+      if (incoming == null && stage != MeasurementStage.done) return previous;
+      return List.unmodifiable([
+        for (final item in incoming ?? const [])
+          NodeMeasurement.fromJson(item as Map<String, dynamic>),
+      ]);
+    }
+
     return MeasurementSnapshot(
       stage: stage,
       completed: json['completed'] as int,
@@ -114,12 +138,7 @@ class MeasurementSnapshot {
               MeasurementStage.download => previousTests,
               _ => const {},
             },
-      nodes: json['nodes'] is List || stage == MeasurementStage.done
-          ? List.unmodifiable([
-              for (final node in json['nodes'] as List<dynamic>? ?? const [])
-                NodeMeasurement.fromJson(node as Map<String, dynamic>),
-            ])
-          : previous,
+      nodes: decodeRows(),
     );
   }
 

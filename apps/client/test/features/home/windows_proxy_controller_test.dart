@@ -610,6 +610,18 @@ void main() {
       ...active,
       'progress_only': true,
       'background': {
+        'stage': 'subscriptions',
+        'completed': 2,
+        'total': 2,
+        'inventory_delta': true,
+      },
+    });
+    await tester.pump();
+    expect(controller.background.nodes, same(rows));
+    host.link.emit({
+      ...active,
+      'progress_only': true,
+      'background': {
         'stage': 'https',
         'completed': 0,
         'total': 1,

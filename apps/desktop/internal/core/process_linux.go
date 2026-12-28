@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"time"
 
@@ -138,6 +139,9 @@ func (p *LinuxProcess) apply(ctx context.Context, config Config) error {
 // A failed reload must restore the previous configuration before returning.
 func (p *LinuxProcess) ReplaceOutbounds(ctx context.Context, nodes []Outbound, choice, oldChoice string) (bool, bool) {
 	old := p.config
+	if choice == oldChoice && reflect.DeepEqual(old.Outbounds, nodes) {
+		return true, true
+	}
 	next := old
 	next.Outbounds = nodes
 	if p.apply(ctx, next) == nil && p.Select(ctx, choice) == nil {
