@@ -22,6 +22,7 @@ import (
 	"autoclash/apps/desktop/internal/routing"
 	"autoclash/apps/desktop/internal/selection"
 	"autoclash/apps/desktop/internal/session"
+	"autoclash/apps/desktop/internal/subscription"
 )
 
 const socketPath = "/run/autoclash.sock"
@@ -130,6 +131,9 @@ type connection struct {
 	best    selection.Candidate
 	current state
 	groups  []session.SourceNodes
+	sources []portable.Source
+	feeds   portable.Feeds
+	view    portable.View
 }
 
 func (c *connection) choice() string {
@@ -171,7 +175,7 @@ func serve(parent context.Context, conn net.Conn) {
 	output := json.NewEncoder(conn)
 	emit := func(update state) {
 		_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-		if output.Encode(update) != nil {
+		if output.Encode(update.Display()) != nil {
 			cancel()
 		}
 	}
@@ -182,7 +186,34 @@ func serve(parent context.Context, conn net.Conn) {
 	var pending chan *connection
 	var scan *linuxScan
 	var events <-chan scanEvent
+	var refresh <-chan portable.RefreshResult
+	var cancelRefresh context.CancelFunc
+	var previews <-chan portable.View
+	newPreview := func() func(portable.View) {
+		channel := make(chan portable.View, 1)
+		previews = channel
+		return func(v portable.View) {
+			select {
+			case channel <- v:
+			default:
+				select {
+				case <-channel:
+				default:
+				}
+				select {
+				case channel <- v:
+				default:
+				}
+			}
+		}
+	}
 	stopScan := func() {
+		previews = nil
+		if cancelRefresh != nil {
+			cancelRefresh()
+			refresh, cancelRefresh = nil, nil
+			active.current.Measuring = false
+		}
 		if scan != nil {
 			scan.stop()
 			scan, events = nil, nil
@@ -190,10 +221,17 @@ func serve(parent context.Context, conn net.Conn) {
 		}
 	}
 	rescan := func() {
-		if scan != nil || active == nil || len(active.groups) == 0 {
+		if scan != nil || active == nil {
 			return
 		}
-		scan = startScan(ctx, active.network, active.groups, history, &engineProbe{client: active.engine.Client})
+		if len(active.view.Nodes) == 0 {
+			active.current.Progress = nil
+			active.current.Measuring = false
+			return
+		}
+		active.current.Show(active.view)
+		tester := portable.Watch(&engineProbe{client: active.engine.Client}, active.view, newPreview())
+		scan = startScan(ctx, active.network, active.groups, history, tester)
 		events = scan.updates
 		active.current.Measuring = true
 	}
@@ -229,6 +267,59 @@ func serve(parent context.Context, conn net.Conn) {
 			if !healthy {
 				fail("网络或 TUN 路由已变化，请重新开启")
 			}
+		case view := <-previews:
+			preview := state{State: "connecting"}
+			if active != nil {
+				preview = active.current
+			}
+			preview.Measuring = true
+			preview.Show(view)
+			emit(preview)
+		case batch := <-refresh:
+			cancelRefresh()
+			refresh, cancelRefresh, previews = nil, nil, nil
+			active.current.Measuring = false
+			if active.network != networkID() {
+				fail("网络已变化，请重新开启")
+				continue
+			}
+			if batch.Feeds == nil {
+				active.current.Message = "刷新未完成，保留现有节点"
+				emit(active.current)
+				continue
+			}
+			choice := active.choice()
+			if !slices.ContainsFunc(batch.Outbounds, func(o core.Outbound) bool { return o.Name == choice }) {
+				choice = "DIRECT"
+			}
+			change, done := context.WithTimeout(ctx, 12*time.Second)
+			ok, safe := active.engine.ReplaceOutbounds(change, batch.Outbounds, choice, active.choice())
+			done()
+			if !safe {
+				fail("无法恢复节点配置，已停用隧道")
+				continue
+			}
+			if !ok {
+				active.current.Message = "刷新失败，保留现有节点"
+				emit(active.current)
+				continue
+			}
+			if choice == "DIRECT" {
+				active.current = state{State: "direct", Tunnel: true}
+				active.best = selection.Candidate{}
+			} else {
+				// Only the still-selected, previously verified outlet can be
+				// selected until the new round has checked the other candidates.
+				active.current.Nodes = []selection.Candidate{*active.current.Node}
+				active.best = *active.current.Node
+			}
+			active.current.Message = ""
+			if batch.Incomplete {
+				active.current.Message = "部分来源或节点未能载入"
+			}
+			active.feeds, active.groups, active.view = batch.Feeds, batch.Groups, batch.View
+			rescan()
+			emit(active.current)
 		case event := <-events:
 			if !active.applyScan(ctx, event) {
 				fail("网络已变化或节点切换失败，已停用隧道")
@@ -249,6 +340,7 @@ func serve(parent context.Context, conn net.Conn) {
 				continue
 			}
 			active = ready
+			previews = nil
 			rescan()
 			exited = active.engine.Done
 			emit(active.current)
@@ -268,8 +360,9 @@ func serve(parent context.Context, conn net.Conn) {
 				stopJob = stop
 				pending = make(chan *connection, 1)
 				emit(state{State: "connecting", Message: "正在刷新订阅"})
+				show := newPreview()
 				go func(results chan<- *connection) {
-					results <- prepare(job, request.Sources, rules)
+					results <- prepare(job, request.Sources, rules, show)
 				}(pending)
 			case "initialize", "cancel":
 				if active == nil {
@@ -277,8 +370,16 @@ func serve(parent context.Context, conn net.Conn) {
 				}
 				if request.Action == "cancel" {
 					stopScan()
-				} else {
-					rescan()
+					active.current.Progress = nil
+					active.current.Message = "已取消测速"
+				} else if scan == nil && refresh == nil {
+					job, stop := context.WithTimeout(ctx, 10*time.Minute)
+					cancelRefresh = stop
+					results := make(chan portable.RefreshResult, 1)
+					refresh = results
+					active.current.Measuring = true
+					show, sources, feeds := newPreview(), active.sources, active.feeds
+					go func() { results <- portable.Refresh(job, sources, subscription.FetchOptions{}, feeds, show) }()
 				}
 				emit(active.current)
 			case "select", "auto":

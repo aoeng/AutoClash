@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"path/filepath"
 	"runtime"
@@ -32,6 +31,8 @@ type connection struct {
 	network   *network
 	networkID string
 	sources   []portable.Source
+	feeds     portable.Feeds
+	previous  []selection.Candidate
 	history   *probe.History
 	state     portable.State
 	best      string
@@ -123,6 +124,8 @@ func (c *connection) invalidate() {
 	c.cancel = nil
 	c.round = ""
 	c.state.Measuring = false
+	c.state.Progress = nil
+	c.previous = nil
 }
 
 func stopLocked() {
@@ -189,6 +192,9 @@ func Command(request string) string {
 		}
 		c.refresh()
 	case "cancel":
+		if c.cancel != nil {
+			c.state.Inventory, c.state.Version = c.previous, rand.Text()
+		}
 		c.invalidate()
 		c.state.Message = "已取消测速"
 	case "status", "clear_failures":
@@ -214,24 +220,33 @@ func (c *connection) refresh() {
 	c.round = round
 	c.state.Measuring = true
 	c.state.Message = "正在刷新订阅"
+	c.previous = c.state.Inventory
+	previous := c.feeds
+	show := func(view portable.View) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.round != round || ctx.Err() != nil {
+			return
+		}
+		c.state.Show(view)
+		if view.Progress.Stage == "https" {
+			c.state.Message = "正在测速"
+		}
+	}
 	history := probe.NewHistory(10)
 	history.Restore(c.history.Snapshot())
 	c.workers.Go(func() {
 		defer cancel()
-		groups, outbounds, incomplete := portable.LoadSources(ctx, c.sources, c.network.fetchOptions())
+		batch := portable.Refresh(ctx, c.sources, c.network.fetchOptions(), previous, show)
+		groups, outbounds, incomplete := batch.Groups, batch.Outbounds, batch.Incomplete
+		if ctx.Err() == nil {
+			show(batch.View)
+		}
 		fields := make(map[string]map[string]any, len(outbounds))
 		for _, out := range outbounds {
 			fields[out.Name] = out.Fields
 		}
-		completed := 0
-		tester := httpsProbe{fields: fields, completed: func() {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			completed++
-			if c.round == round && ctx.Err() == nil {
-				c.state.Message = fmt.Sprintf("HTTPS 测速 %d / %d", completed, len(fields))
-			}
-		}}
+		tester := portable.Watch(httpsProbe{fields: fields}, batch.View, show)
 		var prober probe.Prober = tester
 		if runtime.GOOS == "android" || runtime.GOOS == "darwin" {
 			prober = &portable.FirstVerified{Prober: tester, Network: c.networkID, Round: round, Ready: func(n selection.Candidate) {
@@ -246,6 +261,9 @@ func (c *connection) refresh() {
 		if c.round != round {
 			return
 		}
+		if err == nil && ctx.Err() == nil {
+			c.feeds = batch.Feeds
+		}
 		c.finishRound(ctx, err, result, history, outbounds, incomplete)
 	})
 }
@@ -258,7 +276,7 @@ func (c *connection) acceptFirst(ctx context.Context, n selection.Candidate, fie
 	if !replaceNodes([]core.Outbound{{Name: n.ID, Fields: fields}}, n.ID) {
 		return
 	}
-	c.state = portable.State{State: "running", Tunnel: !c.state.SystemProxy, SystemProxy: c.state.SystemProxy, Measuring: true, Node: &n, Nodes: []selection.Candidate{n}, Version: rand.Text()}
+	c.state.State, c.state.Node, c.state.Nodes, c.state.Version = "running", &n, []selection.Candidate{n}, rand.Text()
 	c.best = n.ID
 }
 
@@ -267,6 +285,7 @@ func (c *connection) acceptFirst(ctx context.Context, n selection.Candidate, fie
 func (c *connection) finishRound(ctx context.Context, err error, result session.Outcome, history *probe.History, outbounds []core.Outbound, incomplete bool) {
 	defer c.invalidate()
 	if err != nil || ctx.Err() != nil {
+		c.state.Inventory, c.state.Version = c.previous, rand.Text()
 		c.state.Message = "测速未完成，保留当前出口"
 		return
 	}
@@ -291,7 +310,7 @@ func (c *connection) finishRound(ctx context.Context, err error, result session.
 		next = portable.State{State: "direct", Tunnel: true, Message: "节点加载失败，已恢复直连"}
 		best = ""
 	}
-	next.Version = rand.Text()
+	next.FinishView(c.state)
 	next.SystemProxy = c.state.SystemProxy
 	next.Tunnel = !next.SystemProxy
 	c.history, c.state, c.best = history, next, best

@@ -15,6 +15,11 @@ const builtinDomains = <String>[
 
 List<ProxyDomainRule> initialPreviewRules() {
   return [
+    const ProxyDomainRule(
+      domain: ProxyDomainRule.listKey,
+      kind: RuleKind.builtin,
+      enabled: true,
+    ),
     for (final domain in builtinDomains)
       ProxyDomainRule(
         domain: domain,

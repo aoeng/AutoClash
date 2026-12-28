@@ -46,6 +46,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     }
     return state['tunnel'] == true && state['system_proxy'] != true;
   }
+
   late final StreamSubscription<String> _events;
   late Map<String, String> _sources;
   Timer? _poll;
@@ -58,12 +59,18 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
   bool get loadingNodes => _loading;
   int get nodeCount =>
       _nodeVersion == null ? snapshot.nodes.length : _nodeCount;
-  bool get hasMoreNodes => _active && nodeCount > snapshot.nodes.length;
+  bool _replacePage = false;
+  bool get needsFirstPage => _replacePage || snapshot.nodes.isEmpty;
+  bool get hasMoreNodes =>
+      _active && (_replacePage || nodeCount > snapshot.nodes.length);
+  String? _progress;
+  String? get progress => _progress;
 
   Future<void> loadNextPage() async {
     if (_disposed || !hasMoreNodes || _loading) return;
     final version = _nodeVersion;
-    final offset = snapshot.nodes.length;
+    final previous = snapshot.nodes;
+    final offset = _replacePage ? 0 : previous.length;
     _loading = true;
     _pageError = false;
     notifyListeners();
@@ -81,7 +88,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
           version != _nodeVersion ||
           !_active ||
           _stopping ||
-          offset != snapshot.nodes.length) {
+          !identical(previous, snapshot.nodes)) {
         return;
       }
       final page = jsonDecode(response!) as Map<String, dynamic>;
@@ -97,9 +104,10 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
           offset + items.length > _nodeCount) {
         throw const FormatException();
       }
+      _replacePage = false;
       _snapshot = snapshot.copyWith(
         nodes: List.unmodifiable([
-          ...snapshot.nodes,
+          if (offset > 0) ...previous,
           for (final row in items) _node(row as Map<String, dynamic>),
         ]),
       );
@@ -143,7 +151,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
       if (rule.enabled &&
           rule.process == null &&
           rule.group == ProxyGroup.proxy)
-        {'domain': rule.domain, 'kind': rule.scope.name},
+        {'domain': rule.domain, 'kind': rule.wireKind},
   ];
 
   @override
@@ -214,7 +222,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
   void selectNode(ProxyNode node) {
     if (_active &&
         node.id != null &&
-        snapshot.nodes.any((n) => n.id == node.id)) {
+        snapshot.nodes.any((n) => n.id == node.id && n.selectable)) {
       unawaited(_send({'action': 'select', 'node_id': node.id}));
     }
   }
@@ -269,6 +277,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
         country: value['country'] as String? ?? '地区未知',
         area: value['city'] as String?,
         latencyMs: value['latency_ms'] as int?,
+        probeStatus: value['probe_status'] as String?,
         selectionKind: manual
             ? NodeSelectionKind.manual
             : NodeSelectionKind.automatic,
@@ -308,11 +317,32 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
       _restart = false;
       final running = phase == VpnPhase.running;
       _measuring = state['measuring'] == true;
-      final version = running ? state['nodes_version'] as String? : null;
+      final progress = state['progress'] as Map?;
+      _progress = null;
+      if (progress != null && _measuring) {
+        final stage = switch (progress['stage']) {
+          'subscriptions' => '订阅',
+          'preparing' => '检查地址',
+          _ => 'HTTPS',
+        };
+        _progress = '$stage ${progress['completed']} / ${progress['total']}';
+      }
+      final display =
+          running ||
+          phase == VpnPhase.noNodes ||
+          phase == VpnPhase.connecting && progress != null;
+      final version = display ? state['nodes_version'] as String? : null;
       final reuse = version != null && _nodeVersion == version;
       _nodeVersion = version;
       _nodeCount = state['node_count'] as int? ?? 0;
-      if (!reuse) _pageError = false;
+      if (!reuse) {
+        _pageError = false;
+        _replacePage =
+            version != null &&
+            _nodeCount > 0 &&
+            snapshot.nodes.isNotEmpty &&
+            (progress != null || snapshot.nodes.first.probeStatus != null);
+      }
       _publish(
         VpnSnapshot(
           phase: phase,
@@ -323,9 +353,9 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
                   manual: state['manual'] == true,
                 )
               : null,
-          nodes: reuse
+          nodes: reuse || _replacePage
               ? snapshot.nodes
-              : running
+              : display
               ? [
                   for (final item in state['nodes'] as List? ?? const [])
                     _node(item as Map<String, dynamic>),
@@ -368,7 +398,8 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
 
   void _publish(VpnSnapshot next) {
     _lastSummary = null;
-    if (next.phase != VpnPhase.running) {
+    if (next.phase != VpnPhase.running && next.phase != VpnPhase.noNodes) {
+      _replacePage = false;
       _nodeVersion = null;
       _nodeCount = 0;
     }

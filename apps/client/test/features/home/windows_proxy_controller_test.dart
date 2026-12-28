@@ -167,9 +167,8 @@ void main() {
     final boundary = GlobalKey();
     if (output != null) {
       await tester.runAsync(() async {
-        final text = await File(
-          Platform.environment['AUTOCLASH_CJK_FONT']!,
-        ).readAsBytes();
+        final text = await File(Platform.environment['AUTOCLASH_CJK_FONT']!)
+            .readAsBytes();
         final icons = await File(
           '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
           'material_fonts/MaterialIcons-Regular.otf',
@@ -185,18 +184,20 @@ void main() {
     Future<void> capture(String name) async {
       if (output == null) return;
       await tester.pumpAndSettle();
-      final view = boundary.currentContext!.findRenderObject()
-          as RenderRepaintBoundary;
+      final view =
+          boundary.currentContext!.findRenderObject() as RenderRepaintBoundary;
       await tester.runAsync(() async {
         final image = await view.toImage();
         try {
           final png = await image.toByteData(format: ui.ImageByteFormat.png);
-          await File('$output/$name.png').writeAsBytes(png!.buffer.asUint8List());
+          await File('$output/$name.png')
+              .writeAsBytes(png!.buffer.asUint8List());
         } finally {
           image.dispose();
         }
       });
     }
+
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1120, 740);
     addTearDown(tester.view.resetPhysicalSize);
@@ -574,6 +575,53 @@ void main() {
     expect(subscriptions.sources, isEmpty);
     expect(host.links, isEmpty);
     await tester.pumpWidget(const SizedBox());
+    finish();
+  });
+
+  testWidgets('部分订阅返回即可查看，逐节点测试不清空已到列表', (tester) async {
+    setup();
+    subscriptions.addManualSource('https://example.com/feed');
+    await start(tester);
+    controller.watchMeasurements(true);
+    host.link.emit({
+      ...active,
+      'progress_only': true,
+      'background': {
+        'stage': 'subscriptions',
+        'completed': 1,
+        'total': 2,
+        'nodes': [
+          {
+            'name': '样例',
+            'id': 'a',
+            'protocol': 'trojan',
+            'at': '2026-12-01T00:00:00Z',
+            'latency_ms': 0,
+            'sources': [subscriptions.sources.single.id],
+            'status': 'queued',
+          },
+        ],
+      },
+    });
+    await tester.pump();
+    final rows = controller.background.nodes;
+    expect(rows.single.status, 'queued');
+    host.link.emit({
+      ...active,
+      'progress_only': true,
+      'background': {
+        'stage': 'https',
+        'completed': 0,
+        'total': 1,
+        'tests': {
+          'a': {'status': 'testing'},
+        },
+      },
+    });
+    await tester.pump();
+    expect(controller.background.nodes, same(rows));
+    expect(controller.background.tests['a']?.status, 'testing');
+    controller.watchMeasurements(false);
     finish();
   });
 

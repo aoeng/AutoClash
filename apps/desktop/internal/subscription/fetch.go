@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+// Each source gets its own deadline once it leaves the bounded work queue.
+const (
+	RefreshTimeout     = 60 * time.Second
+	RefreshConcurrency = 8
+)
+
 var (
 	ErrInvalidFetchURL    = errors.New("subscription URL is invalid")
 	ErrForbiddenFetchHost = errors.New("subscription host is forbidden")
@@ -118,7 +124,7 @@ func fetchContentWithValidators(ctx context.Context, rawURL string, options Fetc
 	finalURL := rawURL
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   30 * time.Second,
+		Timeout:   RefreshTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return ErrTooManyRedirects

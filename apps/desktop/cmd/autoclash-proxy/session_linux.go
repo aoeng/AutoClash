@@ -57,12 +57,13 @@ func (p *engineProbe) Probe(ctx context.Context, node subscription.Node) probe.O
 	return probe.Outcome{Succeeded: true, LatencyMillis: delay}
 }
 
-func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rule) *connection {
+func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rule, show func(portable.View)) *connection {
 	network := networkID()
 	if network == "" {
 		return nil
 	}
-	groups, outbounds, incomplete := portable.LoadSources(ctx, sources, subscription.FetchOptions{})
+	batch := portable.Refresh(ctx, sources, subscription.FetchOptions{}, nil, show)
+	groups, outbounds, incomplete := batch.Groups, batch.Outbounds, batch.Incomplete
 	if ctx.Err() != nil || network != networkID() {
 		return nil
 	}
@@ -83,7 +84,8 @@ func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rul
 			engine.Close()
 		}
 	}()
-	c := &connection{engine: engine, network: network, groups: groups, current: state{State: "direct"}}
+	c := &connection{engine: engine, network: network, groups: groups, current: state{State: "direct"}, sources: sources, feeds: batch.Feeds, view: batch.View}
+	c.current.Show(batch.View)
 	if incomplete {
 		c.current.Message = "部分来源或节点未能载入"
 	}
@@ -156,6 +158,7 @@ func (c *connection) applyScan(ctx context.Context, update scanEvent) bool {
 		return true
 	} else {
 		next = portable.Selection(c.current, update.result)
+		next.FinishView(c.current)
 		next.Message = c.current.Message
 		best = update.result.Selected
 	}

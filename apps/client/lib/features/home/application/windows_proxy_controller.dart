@@ -184,10 +184,14 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
 
   MeasurementSnapshot _decodeReport(
     Map<String, dynamic> raw,
-    List<NodeMeasurement> previous,
+    MeasurementSnapshot previous,
   ) {
-    final report = MeasurementSnapshot.decode(raw, previous);
-    if (report.stage == MeasurementStage.done) {
+    final report = MeasurementSnapshot.decode(
+      raw,
+      previous.nodes,
+      previousTests: previous.tests,
+    );
+    if (raw['source_status'] != null || report.stage == MeasurementStage.done) {
       final statuses =
           raw['source_status'] as Map<String, dynamic>? ?? const {};
       _sourceStatuses = Map.unmodifiable({
@@ -224,9 +228,15 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   ValueListenable<SessionRates> get rates => _rates;
   Listenable get measurementProgress => _progress;
 
-  void _notifyMeasurement(MeasurementStage previous, MeasurementSnapshot next) {
+  void _notifyMeasurement(
+    MeasurementSnapshot previous,
+    MeasurementSnapshot next,
+  ) {
     if (_disposed) return;
-    if (previous == next.stage && next.busy) {
+    if (previous.stage == next.stage &&
+        next.busy &&
+        identical(previous.nodes, next.nodes) &&
+        identical(previous.tests, next.tests)) {
       if (!_hidden) _progress.value++;
       return;
     }
@@ -248,9 +258,11 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
         unawaited(loadMeasurementHistory());
       } else {
         // The final summary can arrive just before the helper exits.
-        unawaited(task.then((_) async {
-          if (_details > 0 && !_grouped) await loadMeasurementHistory();
-        }));
+        unawaited(
+          task.then((_) async {
+            if (_details > 0 && !_grouped) await loadMeasurementHistory();
+          }),
+        );
       }
     }
     if (!enabled && _details == 0) releaseMeasurementDetails();
@@ -421,6 +433,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       _snapshot.node != null ||
       _snapshot.nodes.isNotEmpty ||
       _groups.any((group) => group.nodes.isNotEmpty) ||
+      _background.nodes.isNotEmpty ||
       _measurement.nodes.isNotEmpty ||
       (_measurement.stage == MeasurementStage.done && _measurement.total > 0);
 
@@ -506,7 +519,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       }
       final raw = jsonDecode(response) as Map<String, dynamic>;
       if (summaryOnly && raw['stage'] != 'done') return;
-      _measurement = _decodeReport(raw, const []);
+      _measurement = _decodeReport(raw, const MeasurementSnapshot());
       if (!forRegions) releaseMeasurementDetails();
       notifyListeners();
     } on Object {
@@ -576,13 +589,16 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
               .transform(const LineSplitter())) {
         if (_disposed || _cancelMeasurement) continue;
         final raw = jsonDecode(line) as Map<String, dynamic>;
-        final queued = idle &&
-            (raw['nodes'] as List?)?.any((node) => node['status'] == 'queued') ==
+        final queued =
+            idle &&
+            (raw['nodes'] as List?)?.any(
+                  (node) => node['status'] == 'queued',
+                ) ==
                 true;
         if (_details == 0 && raw['history_saved'] == true) {
           raw.remove('nodes');
         }
-        final next = _decodeReport(raw, _measurement.nodes);
+        final next = _decodeReport(raw, _measurement);
         if (idle && next.stage == MeasurementStage.idle) continue;
         if (idle && next.stage == MeasurementStage.done) {
           idleDelay = Duration(
@@ -593,7 +609,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
                 : 8,
           );
         }
-        final previous = _measurement.stage;
+        final previous = _measurement;
         _measurement = next;
         _recordMeasurement(next);
         _notifyMeasurement(previous, next);
@@ -994,7 +1010,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       'rules': [
         for (final rule in enabled)
           if (rule.group == ProxyGroup.proxy && rule.process == null)
-            {'domain': rule.domain, 'kind': rule.scope.name},
+            {'domain': rule.domain, 'kind': rule.wireKind},
       ],
       if (_useTun || all)
         'group_rules': [
@@ -1003,7 +1019,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
               if (rule.kind == kind)
                 {
                   'domain': rule.domain,
-                  'kind': rule.scope.name,
+                  'kind': rule.wireKind,
                   'group': rule.group.name,
                   'process': ?rule.process,
                   if (rule.transport != RuleTransport.any)
@@ -1130,13 +1146,19 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   void _sourcesChanged() {
     final enabled = _sourceMap();
     if (mapEquals(enabled, _activeSources)) return;
+    final keep = enabled.keys
+        .where((id) => enabled[id] == _activeSources[id])
+        .toSet();
     _activeSources = enabled;
-    _sourceStatuses = const {};
+    _sourceStatuses = Map.unmodifiable({
+      for (final id in keep)
+        if (_sourceStatuses[id] case final status?) id: status,
+    });
     _measurementRevision++;
     _nextIdleSync = DateTime.now().add(const Duration(minutes: 1));
     cancelMeasurement();
-    _measurement = const MeasurementSnapshot();
-    _background = const MeasurementSnapshot();
+    _measurement = _measurement.retainSources(keep);
+    _background = _background.retainSources(keep);
     _scheduleWarmup();
     notifyListeners();
     if (_desired && !_stopping && _helper != null && !_waitingHello) {
@@ -1269,8 +1291,8 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
     if (state['progress_only'] == true) {
       if (!_active || !_grouped) return;
       final raw = state['background'] as Map<String, dynamic>;
-      final previous = _background.stage;
-      _background = _decodeReport(raw, _background.nodes);
+      final previous = _background;
+      _background = _decodeReport(raw, previous);
       _notifyMeasurement(previous, _background);
       return;
     }
@@ -1322,7 +1344,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
     ]);
     if (state['background'] case final Map<String, dynamic> raw) {
       final priorStage = _background.stage;
-      _background = _decodeReport(raw, _background.nodes);
+      _background = _decodeReport(raw, _background);
       if (priorStage != _background.stage) _recordMeasurement(_background);
       if (_background.stage == MeasurementStage.done) {
         _measurementRevision++;

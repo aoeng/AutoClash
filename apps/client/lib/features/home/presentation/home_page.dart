@@ -78,6 +78,9 @@ class HomePage extends StatelessWidget {
         ClientSection.subscriptions => SubscriptionsPage(
           controller: subscriptions!,
           windows: windowsProxy,
+          native: controller is NativeVpnController
+              ? controller as NativeVpnController
+              : null,
         ),
         ClientSection.settings => _settings(),
       },
@@ -95,7 +98,8 @@ class HomePage extends StatelessWidget {
         final tun = windowsProxy?.useTun ?? (macMode == MacMode.tun);
         final status = connectionTitle(
           snapshot.phase,
-          systemProxy: (windowsProxy != null && !tun) || macMode == MacMode.proxy,
+          systemProxy:
+              (windowsProxy != null && !tun) || macMode == MacMode.proxy,
           windowsTun: tun,
           nativeVpn: native,
           stopping:

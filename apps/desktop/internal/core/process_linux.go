@@ -134,6 +134,18 @@ func (p *LinuxProcess) apply(ctx context.Context, config Config) error {
 	return nil
 }
 
+// ReplaceOutbounds keeps the current rules and selected outlet when possible.
+// A failed reload must restore the previous configuration before returning.
+func (p *LinuxProcess) ReplaceOutbounds(ctx context.Context, nodes []Outbound, choice, oldChoice string) (bool, bool) {
+	old := p.config
+	next := old
+	next.Outbounds = nodes
+	if p.apply(ctx, next) == nil && p.Select(ctx, choice) == nil {
+		return true, true
+	}
+	return false, p.apply(ctx, old) == nil && p.Select(ctx, oldChoice) == nil
+}
+
 // Activate installs rules and restores the selected outlet after each reload.
 func (p *LinuxProcess) Activate(ctx context.Context, rules []routing.Rule, choice string) error {
 	config := p.config

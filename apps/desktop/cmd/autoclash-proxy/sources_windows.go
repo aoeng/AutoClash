@@ -102,21 +102,10 @@ func inventoryOptions(src source, options subscription.FetchOptions) subscriptio
 
 func fetchInventory(ctx context.Context, src source, item sourceInventory, options subscription.FetchOptions) sourceInventory {
 	options = inventoryOptions(src, options)
-	var nodes []subscription.RuntimeNode
-	var validators subscription.Validators
-	var unchanged bool
-	var err error
-	for _, limit := range []time.Duration{12 * time.Second, 18 * time.Second} {
-		fetch, cancel := context.WithTimeout(ctx, limit)
-		nodes, validators, unchanged, err = subscription.RefreshRuntime(fetch, src.URL, options, item.validators)
-		cancel()
-		if err == nil || ctx.Err() != nil || (failureClass(err) != "network" && failureClass(err) != "timeout") {
-			break
-		}
-	}
+	nodes, validators, unchanged, err := subscription.RefreshRuntime(ctx, src.URL, options, item.validators)
 	if err == nil {
 		if !unchanged {
-			item.nodes = nodes
+			item.nodes = subscription.MergeInventory(item.nodes, nodes)
 		}
 		item.validators = validators
 	}

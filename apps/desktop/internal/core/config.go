@@ -217,7 +217,9 @@ func compileGroupedRules(rules []routing.Rule, policy string) []string {
 	lines := localDirectRules()
 	for _, rule := range rules {
 		name := SelectorName(rule.Group, policy)
-		if rule.Process != "" {
+		if rule.Kind == routing.KindGFWList {
+			lines = routing.AppendGFWList(lines, policy)
+		} else if rule.Process != "" {
 			lines = append(lines, compileProcessRule(rule, name))
 		} else if line, ok := compileRule(rule, name); ok {
 			lines = append(lines, line)
@@ -260,6 +262,10 @@ func compileRules(rules []routing.Rule, policy string) []string {
 	}
 	for _, rule := range rules {
 		if rule.Process != "" {
+			continue
+		}
+		if rule.Kind == routing.KindGFWList {
+			lines = routing.AppendGFWList(lines, policy)
 			continue
 		}
 		line, ok := compileRule(rule, policy)

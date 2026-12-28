@@ -146,12 +146,10 @@ func replaceRules(rules []routing.Rule) bool {
 }
 
 type httpsProbe struct {
-	fields    map[string]map[string]any
-	completed func()
+	fields map[string]map[string]any
 }
 
 func (p httpsProbe) Probe(ctx context.Context, node subscription.Node) probe.Outcome {
-	defer p.completed()
 	// Each deduplicated node owns a private field map. Never put unverified
 	// nodes into the live selector, even temporarily.
 	fields := p.fields[node.Fingerprint]

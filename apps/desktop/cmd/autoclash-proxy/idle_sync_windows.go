@@ -79,7 +79,10 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 		}
 	}
 	if warmup || force {
-		emit(measurement{Stage: "subscriptions"})
+		// The nodes page can open after the old UI details were released.
+		initial := a.measurement(groupPlan{}, now, "subscriptions", "")
+		initial.Completed, initial.Total = 0, len(sources)
+		emit(initial)
 	}
 	history := probe.NewHistory(20)
 	store, _ := storage.OpenHistoryStore(filepath.Join(filepath.Dir(cache.file.Path), "initialization-history.json"))
@@ -113,9 +116,10 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 	})
 	options := probeOptions{idle: true, force: force, refresh: force, first: warmup, stopped: true, policy: request.Policy}
 	var pending *sourceStream
+	reportSource := sourceReporter(sources, a.inventory, a.health, options, emit)
 	if !force {
 		pending = streamSources(job, sources, a.inventory, now, options, &heavy)
-		for !a.hasDueNodes(time.Now()) && pending.receive(job, a.inventory, emit) {
+		for !a.hasDueNodes(time.Now()) && pending.receive(job, a.inventory, reportSource) {
 		}
 	}
 	result := runBackground(job, binary, sources, network, a.inventory, a.health, nil, options, &heavy, history, emit)
@@ -127,7 +131,7 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 				emit(report)
 			}
 		}
-		for pending.receive(job, a.inventory, nil) {
+		for pending.receive(job, a.inventory, reportSource) {
 		}
 		if pending.failed > 0 {
 			result.message = "部分订阅刷新失败，保留有效历史节点"

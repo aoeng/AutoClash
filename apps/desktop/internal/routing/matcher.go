@@ -50,6 +50,14 @@ func (m *Matcher) Match(host string) (Match, bool) {
 		return Match{}, false
 	}
 	for index, rule := range m.rules {
+		if rule.Kind == KindGFWList {
+			if hit, direct := GFWListMatch(normalized); direct {
+				return Match{}, false
+			} else if hit {
+				return Match{Rule: rule, Index: index}, true
+			}
+			continue
+		}
 		if rule.matchDomain(normalized) {
 			return Match{Rule: rule, Index: index}, true
 		}

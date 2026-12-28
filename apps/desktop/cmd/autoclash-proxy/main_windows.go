@@ -313,7 +313,11 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 		}
 		report := adaptive.measurement(adaptive.plan, now, "done", "")
 		saveReport(snapshot, &report)
-		if adaptive.ready == nil {
+		if adaptive.ready != nil && current.Background != nil && current.Background.Stage != "done" {
+			update := *current.Background
+			update.Nodes, update.Sources = report.Nodes, report.Sources
+			current.Background = &update
+		} else {
 			current.Background = &report
 		}
 		emit(current)
@@ -461,7 +465,6 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				current.Background.Total == update.Total && current.Background.Completed > update.Completed {
 				continue
 			}
-			update.Nodes = nil
 			if !stream.allowProgress(update, adaptive.request.Light, time.Now()) {
 				continue
 			}
@@ -697,6 +700,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 					stream.details = request.Details
 					if stream.details && current.Background != nil {
 						stream.previous.Background = nil
+						current.Background = stream.detailsFor(current.Background)
 						emit(current)
 					}
 				}
@@ -1031,10 +1035,17 @@ func selectPreparedProxy(ctx context.Context, client *core.ControlClient, id str
 
 func parseRules(inputs []domainRule) ([]routing.Rule, error) {
 	rules := make([]routing.Rule, 0, len(inputs))
+	listSeen := false
 	for _, input := range inputs {
 		kind, err := routing.ParseKind(input.Kind)
 		if err != nil {
 			return nil, err
+		}
+		if kind == routing.KindGFWList {
+			if listSeen || input.Process != "" || (input.Group != "" && input.Group != routing.GroupProxy) {
+				return nil, routing.ErrUnknownKind
+			}
+			listSeen = true
 		}
 		var rule routing.Rule
 		if input.Process != "" {
@@ -1086,7 +1097,7 @@ func loadSources(ctx context.Context, sources []source, cache bool) (
 		options = path.fetchOptions()
 	}
 	var workers sync.WaitGroup
-	semaphore := make(chan struct{}, 4)
+	semaphore := make(chan struct{}, subscription.RefreshConcurrency)
 	for index, source := range sources {
 		workers.Go(func() {
 			select {
@@ -1095,9 +1106,7 @@ func loadSources(ctx context.Context, sources []source, cache bool) (
 				return
 			}
 			defer func() { <-semaphore }()
-			fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			defer cancel()
-			imported[index] = fetchInventory(fetchCtx, source, sourceInventory{}, options).nodes
+			imported[index] = fetchInventory(ctx, source, sourceInventory{}, options).nodes
 		})
 	}
 	workers.Wait()

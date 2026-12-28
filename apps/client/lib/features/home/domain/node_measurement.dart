@@ -70,6 +70,13 @@ class NodeMeasurement {
   final int? downloadBps;
 }
 
+class LiveProbe {
+  const LiveProbe(this.status, this.latencyMs);
+
+  final String status;
+  final int? latencyMs;
+}
+
 class MeasurementSnapshot {
   const MeasurementSnapshot({
     this.stage = MeasurementStage.idle,
@@ -78,12 +85,14 @@ class MeasurementSnapshot {
     this.message,
     this.nodes = const [],
     this.historySaved = false,
+    this.tests = const {},
   });
 
   factory MeasurementSnapshot.decode(
     Map<String, dynamic> json,
-    List<NodeMeasurement> previous,
-  ) {
+    List<NodeMeasurement> previous, {
+    Map<String, LiveProbe> previousTests = const {},
+  }) {
     final stage = MeasurementStage.values.byName(json['stage'] as String);
     return MeasurementSnapshot(
       stage: stage,
@@ -91,7 +100,21 @@ class MeasurementSnapshot {
       total: json['total'] as int,
       message: json['message'] as String?,
       historySaved: json['history_saved'] == true,
-      nodes: stage == MeasurementStage.done
+      tests: json['tests'] is Map
+          ? Map.unmodifiable({
+              for (final entry in (json['tests'] as Map).entries)
+                entry.key as String: LiveProbe(
+                  entry.value['status'] as String,
+                  entry.value['latency_ms'] as int?,
+                ),
+            })
+          : switch (stage) {
+              MeasurementStage.https ||
+              MeasurementStage.udp ||
+              MeasurementStage.download => previousTests,
+              _ => const {},
+            },
+      nodes: json['nodes'] is List || stage == MeasurementStage.done
           ? List.unmodifiable([
               for (final node in json['nodes'] as List<dynamic>? ?? const [])
                 NodeMeasurement.fromJson(node as Map<String, dynamic>),
@@ -106,6 +129,14 @@ class MeasurementSnapshot {
   final String? message;
   final List<NodeMeasurement> nodes;
   final bool historySaved;
+  final Map<String, LiveProbe> tests;
+
+  MeasurementSnapshot retainSources(Set<String> keep) {
+    final retained = nodes
+        .where((node) => node.sourceIds.any(keep.contains))
+        .toList(growable: false);
+    return MeasurementSnapshot(nodes: retained);
+  }
 
   MeasurementSnapshot withoutDetails() => nodes.isEmpty
       ? this

@@ -47,6 +47,7 @@ type probeSchedule struct {
 }
 
 type sourceSchedule struct {
+	SourceKey  string                  `json:"source_key,omitempty"`
 	Failures   int                     `json:"failures,omitempty"`
 	Reason     string                  `json:"reason,omitempty"`
 	Updated    time.Time               `json:"updated"`
@@ -355,10 +356,40 @@ func (b *recoveryBridge) begin(sources []source, network string) (string, *recov
 	defer clear(recovered)
 	var snapshot recoverySnapshot
 	if json.Unmarshal(recovered, &snapshot) != nil ||
-		!snapshot.matches(network, b.key, time.Now()) || len(snapshot.Nodes) == 0 && len(snapshot.Sources) == 0 {
+		!snapshot.matches(network, snapshot.SourceKey, time.Now()) || len(snapshot.Nodes) == 0 && len(snapshot.Sources) == 0 {
+		return b.id, nil
+	}
+	if snapshot.SourceKey != b.key && !snapshot.retainSources(sources, b.key) {
 		return b.id, nil
 	}
 	return b.id, &snapshot
+}
+
+// Reuse only the intersection of unchanged ID + URL pairs. This is done by
+// the user-side bridge before crossing the service boundary. Old snapshots
+// without per-source keys still require an exact match of the complete set.
+func (s *recoverySnapshot) retainSources(sources []source, key string) bool {
+	if key == "" {
+		return false
+	}
+	keep := make(map[string]sourceSchedule)
+	for _, src := range sources {
+		if meta, ok := s.Sources[src.ID]; ok && meta.SourceKey == recoverySourceKey([]source{src}) {
+			keep[src.ID] = meta
+		}
+	}
+	if len(keep) == 0 {
+		return false
+	}
+	nodes := s.Nodes[:0]
+	for _, row := range s.Nodes {
+		row.SourceIDs = slices.DeleteFunc(row.SourceIDs, func(id string) bool { _, ok := keep[id]; return !ok })
+		if len(row.SourceIDs) > 0 {
+			nodes = append(nodes, row)
+		}
+	}
+	s.SourceKey, s.Sources, s.Nodes = key, keep, nodes
+	return true
 }
 
 func (b *recoveryBridge) receiveStates(pipe io.Reader, output *json.Encoder) {

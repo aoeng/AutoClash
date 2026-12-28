@@ -45,14 +45,19 @@ class ProxyDomainRule {
 
   bool get requiresTun => process != null || group != ProxyGroup.proxy;
 
+  // This marker is stored like a built-in toggle, never used as a destination.
+  static const listKey = 'gfwlist.invalid';
+  bool get isGfwList => kind == RuleKind.builtin && domain == listKey;
+  String get wireKind => isGfwList ? 'gfwlist' : scope.name;
+
   String get title => [
     ?process,
-    if (domain.isNotEmpty) domain,
+    if (domain.isNotEmpty) isGfwList ? 'GFWList' : domain,
     if (port != null) port.toString(),
   ].join(' · ');
 
   String get description => [
-    if (domain.isNotEmpty) scope.label,
+    if (domain.isNotEmpty) isGfwList ? '内置域名与直连例外' : scope.label,
     if (transport != RuleTransport.any) transport.name.toUpperCase(),
     group.label,
   ].join(' · ');

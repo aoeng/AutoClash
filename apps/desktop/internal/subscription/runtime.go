@@ -122,6 +122,8 @@ func FetchRuntimeWith(ctx context.Context, address string, options FetchOptions)
 }
 
 func RefreshRuntime(ctx context.Context, address string, options FetchOptions, previous Validators) ([]RuntimeNode, Validators, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, RefreshTimeout)
+	defer cancel()
 	parsed := mustParseFetchURL(address)
 	if parsed.Scheme != "https" {
 		return nil, Validators{}, false, ErrInvalidFetchURL
@@ -138,6 +140,9 @@ func RefreshRuntime(ctx context.Context, address string, options FetchOptions, p
 		return nil, validators, true, nil
 	}
 	nodes, err := parseRuntime(data)
+	if ctx.Err() != nil {
+		return nil, Validators{}, false, ctx.Err()
+	}
 	return nodes, validators, false, err
 }
 

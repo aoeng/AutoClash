@@ -282,6 +282,14 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 		localHistory.Restore(previous)
 		result := runBackground(job, binary, sources, network, inventory, health, priority, options, &a.heavyAllowed, localHistory, func(update measurement) {
 			update.Initialization = force
+			// Inventory snapshots must survive counter coalescing.
+			if update.Sources != nil || update.Tests != nil {
+				select {
+				case changes <- update:
+				case <-job.Done():
+				}
+				return
+			}
 			select {
 			case changes <- update:
 			default:
@@ -336,7 +344,8 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 	now := time.Now()
 	failed := 0
 	if refresh {
-		failed = refreshSources(ctx, sources, inventory, now, options, heavyAllowed, emit)
+		report := sourceReporter(sources, inventory, health, options, emit)
+		failed = refreshSources(ctx, sources, inventory, now, options, heavyAllowed, report)
 	}
 	if ctx.Err() != nil {
 		return result
@@ -383,8 +392,9 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 		groups[index].Nodes = slices.DeleteFunc(slices.Clone(groups[index].Nodes), func(node subscription.Node) bool { return available[node.Fingerprint].Name == "" })
 	}
 	emit(measurement{Stage: "https", Total: len(outbounds)})
-	outcome, err := session.Run(ctx, groups, options.params(network, result.round), history,
-		backgroundProbe{engineProbe{client: engine.Client, completed: &completed}, emit, len(outbounds)})
+	live := &backgroundProbe{engineProbe: engineProbe{client: engine.Client, completed: &completed},
+		emit: emit, total: len(outbounds), tests: make(map[string]probeUpdate)}
+	outcome, err := session.Run(ctx, groups, options.params(network, result.round), history, live)
 	if err != nil {
 		result.message, result.failed = "后台 HTTPS 测速中断", true
 		return result
@@ -542,8 +552,8 @@ func streamSources(ctx context.Context, sources []source, inventory map[string]s
 		return stream
 	}
 	opts := physicalFrom(ctx).fetchOptions()
-	workers := 4
-	if schedule.first {
+	workers := subscription.RefreshConcurrency
+	if !schedule.force && schedule.reduced {
 		workers = 2
 	}
 	var cursor atomic.Int64
@@ -596,15 +606,52 @@ func refreshSources(ctx context.Context, sources []source, inventory map[string]
 	return stream.failed
 }
 
+// The stream owner takes an immutable display snapshot, never giving the
+// transport or UI the runtime fields or conditional request validators.
+func sourceReporter(sources []source, inventory map[string]sourceInventory, health map[string]healthSample,
+	options probeOptions, emit func(measurement)) func(measurement) {
+	view := adaptiveSession{request: command{Sources: sources, Policy: options.policy}, inventory: inventory, health: health}
+	return func(progress measurement) {
+		report := view.measurement(groupPlan{}, time.Now(), "subscriptions", "")
+		report.Completed, report.Total = progress.Completed, progress.Total
+		emit(report)
+	}
+}
+
 type backgroundProbe struct {
 	engineProbe
 	emit  func(measurement)
 	total int
+	mu    sync.Mutex
+	last  time.Time
+	tests map[string]probeUpdate
 }
 
-func (p backgroundProbe) Probe(ctx context.Context, node subscription.Node) probe.Outcome {
+// At most four compact status frames/second and an unconditional final one.
+// A subscriber joining in the middle receives all current tests, not just
+// the last event. Keep unverified observations out of the actual selector.
+func (p *backgroundProbe) update(id string, test probeUpdate) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tests[id] = test
+	completed := p.completed.Load()
+	if completed != int64(p.total) && time.Since(p.last) < 250*time.Millisecond {
+		return
+	}
+	p.last = time.Now()
+	p.emit(measurement{Stage: "https", Total: p.total, Completed: completed, Tests: maps.Clone(p.tests)})
+}
+
+func (p *backgroundProbe) Probe(ctx context.Context, node subscription.Node) probe.Outcome {
+	p.update(node.Fingerprint, probeUpdate{Status: "testing"})
 	result := p.engineProbe.Probe(ctx, node)
-	p.emit(measurement{Stage: "https", Completed: p.completed.Load(), Total: p.total})
+	if ctx.Err() == nil {
+		test := probeUpdate{Status: "failed"}
+		if result.Succeeded && result.LatencyMillis >= 0 {
+			test.Status, test.Latency = "passed", result.LatencyMillis
+		}
+		p.update(node.Fingerprint, test)
+	}
 	return result
 }
 
@@ -650,7 +697,7 @@ func (a *adaptiveSession) snapshot(now time.Time) (*recoverySnapshot, []session.
 	snapshot.Sources = make(map[string]sourceSchedule)
 	for _, src := range a.request.Sources {
 		item := a.inventory[src.ID]
-		meta := sourceSchedule{Failures: item.failures, Reason: item.reason, Updated: item.updated, Next: item.next, Failed: item.failed}
+		meta := sourceSchedule{SourceKey: recoverySourceKey([]source{src}), Failures: item.failures, Reason: item.reason, Updated: item.updated, Next: item.next, Failed: item.failed}
 		if freshSample(item.updated, now) {
 			meta.Validators = item.validators
 		}
@@ -754,6 +801,9 @@ func (a *adaptiveSession) measurement(plan groupPlan, now time.Time, stage, mess
 			row.Status = "queued"
 		} else if sample.tries > 0 {
 			row.Status = "backoff"
+			if sample.tries >= 3 && !row.Passed {
+				row.Status = "unavailable"
+			}
 			row.RetryAt = &sample.next
 		}
 		if !row.At.IsZero() {

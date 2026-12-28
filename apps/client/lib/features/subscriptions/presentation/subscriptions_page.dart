@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_theme.dart';
 import '../../../app/client_page.dart';
+import '../../home/application/native_vpn_controller.dart';
 import '../../home/application/windows_proxy_controller.dart';
 import '../../home/domain/node_measurement.dart';
 import '../application/subscriptions_controller.dart';
@@ -21,7 +22,13 @@ String _errorMessage(ManualSourceError error) => switch (error) {
 };
 
 class SubscriptionsPage extends StatefulWidget {
-  const SubscriptionsPage({required this.controller, this.windows, super.key});
+  const SubscriptionsPage({
+    required this.controller,
+    this.windows,
+    this.native,
+    super.key,
+  });
+  final NativeVpnController? native;
 
   final SubscriptionsController controller;
   final WindowsProxyController? windows;
@@ -43,8 +50,9 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   @override
   Widget build(BuildContext context) {
     final windows = widget.windows;
+    final native = widget.native;
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.controller, windows]),
+      listenable: Listenable.merge([widget.controller, windows, native]),
       builder: (context, _) {
         final sources = widget.controller.sources;
         final manual = sources.reversed.where((s) => s.isManual).toList();
@@ -89,7 +97,16 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         return ClientPage(
           title: '订阅',
           action: windows == null
-              ? null
+              ? native != null && native.canMeasure
+                    ? TextButton.icon(
+                        onPressed: any ? native.toggleMeasurement : null,
+                        icon: Icon(
+                          native.measuring ? Icons.stop : Icons.refresh_rounded,
+                          size: 18,
+                        ),
+                        label: Text(native.measuring ? '取消' : '刷新测速'),
+                      )
+                    : null
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

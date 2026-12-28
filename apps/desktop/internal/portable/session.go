@@ -41,6 +41,8 @@ type Command struct {
 }
 
 type State struct {
+	Inventory   []selection.Candidate `json:"-"`
+	Progress    *Progress             `json:"progress,omitempty"`
 	Version     string                `json:"nodes_version,omitempty"`
 	Count       int                   `json:"node_count,omitempty"`
 	Offset      *int                  `json:"offset,omitempty"`
@@ -56,8 +58,8 @@ type State struct {
 
 // Summary keeps status polling independent of the size of the inventory.
 func (s State) Summary() State {
-	s.Count = len(s.Nodes)
-	s.Nodes = nil
+	s.Count = len(s.displayNodes())
+	s.Nodes, s.Inventory = nil, nil
 	s.Offset = nil
 	return s
 }
@@ -65,10 +67,11 @@ func (s State) Summary() State {
 // A stale cursor returns the new summary so the client can start over.
 func (s State) Page(version string, offset int) State {
 	page := s.Summary()
-	if version == "" || version != s.Version || offset < 0 || offset >= len(s.Nodes) {
+	nodes := s.displayNodes()
+	if version == "" || version != s.Version || offset < 0 || offset >= len(nodes) {
 		return page
 	}
-	page.Nodes = s.Nodes[offset:min(offset+128, len(s.Nodes))]
+	page.Nodes = nodes[offset:min(offset+128, len(nodes))]
 	page.Offset = &offset
 	return page
 }
@@ -78,6 +81,7 @@ func ParseRules(inputs []DomainRule) ([]routing.Rule, bool) {
 		return nil, false
 	}
 	rules := make([]routing.Rule, 0, len(inputs))
+	listSeen := false
 	for _, item := range inputs {
 		if item.Group != "" && item.Group != routing.GroupProxy || item.Process != "" || item.Port != 0 || item.Network != "" || len(item.Domain) > 1024 {
 			return nil, false
@@ -85,6 +89,12 @@ func ParseRules(inputs []DomainRule) ([]routing.Rule, bool) {
 		kind, err := routing.ParseKind(item.Kind)
 		if err != nil {
 			return nil, false
+		}
+		if kind == routing.KindGFWList {
+			if listSeen {
+				return nil, false
+			}
+			listSeen = true
 		}
 		rule, err := routing.Parse(item.Domain, kind)
 		if err != nil {
@@ -136,50 +146,73 @@ func prepareOutbound(ctx context.Context, node subscription.RuntimeNode, options
 }
 
 func LoadSources(ctx context.Context, sources []Source, options subscription.FetchOptions) ([]session.SourceNodes, []core.Outbound, bool) {
-	imported := make([][]subscription.RuntimeNode, len(sources))
-	var fetchers sync.WaitGroup
-	work := make(chan int)
-	for range min(len(sources), 4) {
-		fetchers.Go(func() {
-			for i := range work {
-				if ctx.Err() != nil {
-					continue
-				}
-				fetch, cancel := context.WithTimeout(ctx, 15*time.Second)
-				imported[i], _ = subscription.FetchRuntimeWith(fetch, sources[i].URL, options)
-				cancel()
-			}
-		})
+	result := Refresh(ctx, sources, options, nil, nil)
+	return result.Groups, result.Outbounds, result.Incomplete
+}
+
+// Refresh has one owner of the incoming feed map. A round works on a private
+// copy so cancellation or a network change can discard it as a unit.
+func Refresh(ctx context.Context, sources []Source, options subscription.FetchOptions, previous Feeds, publish func(View)) RefreshResult {
+	feeds := make(Feeds, len(sources))
+	type response struct {
+		src  Source
+		feed Feed
+		err  error
 	}
-	for i := range sources {
-		work <- i
+	work := make(chan Source, len(sources))
+	results := make(chan response, len(sources))
+	for _, src := range sources {
+		if old, ok := previous[src]; ok {
+			feeds[src] = old
+		}
+		work <- src
 	}
 	close(work)
-	fetchers.Wait()
-	originals := make(map[string]subscription.RuntimeNode)
-	var groups []session.SourceNodes
-	const maxNodes = 4096
-	incomplete := false
-	for index, nodes := range imported {
-		if len(nodes) == 0 {
-			incomplete = true
-			continue
-		}
-		group := session.SourceNodes{SourceID: sources[index].ID}
-		for _, node := range nodes {
-			id := node.Node.Fingerprint
-			if _, ok := originals[id]; !ok {
-				if len(originals) >= maxNodes {
-					incomplete = true
-					continue
+	for range min(len(sources), subscription.RefreshConcurrency) {
+		go func() {
+			for src := range work {
+				if ctx.Err() != nil {
+					return
 				}
-				originals[id] = node
+				item := previous[src]
+				nodes, validators, unchanged, err := subscription.RefreshRuntime(ctx, src.URL, options, item.validators)
+				if err == nil {
+					if !unchanged {
+						item.nodes = subscription.MergeInventory(item.nodes, nodes)
+					}
+					item.validators = validators
+				}
+				results <- response{src, item, err}
 			}
-			group.Nodes = append(group.Nodes, node.Node)
-		}
-		groups = append(groups, group)
+		}()
 	}
+	incomplete := false
+	for i := range sources {
+		select {
+		case <-ctx.Done():
+			return RefreshResult{Incomplete: true}
+		case update := <-results:
+			if ctx.Err() != nil {
+				return RefreshResult{Incomplete: true}
+			}
+			if update.err != nil {
+				incomplete = true
+			} else {
+				feeds[update.src] = update.feed
+			}
+			if publish != nil {
+				groups, _, _ := collectFeeds(sources, feeds)
+				publish(NewView(groups, "subscriptions", i+1, len(sources)))
+			}
+		}
+	}
+	groups, originals, truncated := collectFeeds(sources, feeds)
+	incomplete = incomplete || truncated
 	aggregated := session.Aggregate(groups)
+	view := NewView(groups, "preparing", 0, len(aggregated))
+	if publish != nil {
+		publish(view)
+	}
 	prepared := make([]core.Outbound, len(aggregated))
 	jobs := make(chan int)
 	var workers sync.WaitGroup
@@ -199,9 +232,12 @@ func LoadSources(ctx context.Context, sources []Source, options subscription.Fet
 	close(jobs)
 	workers.Wait()
 	var outbounds []core.Outbound
+	// NewView may be in use by the owner. Do not mutate published slices.
+	view.Nodes = slices.Clone(view.Nodes)
 	for index, item := range prepared {
 		if item.Name == "" {
 			incomplete = true
+			view.Nodes[index].ProbeStatus = "failed"
 			delete(originals, aggregated[index].Node.Fingerprint)
 			continue
 		}
@@ -213,5 +249,6 @@ func LoadSources(ctx context.Context, sources []Source, options subscription.Fet
 			return !ok
 		})
 	}
-	return groups, outbounds, incomplete
+	view.Progress = Progress{Stage: "https", Total: len(outbounds)}
+	return RefreshResult{Feeds: feeds, Groups: groups, Outbounds: outbounds, Incomplete: incomplete, View: view}
 }

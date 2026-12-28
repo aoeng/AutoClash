@@ -11,7 +11,13 @@ import (
 	"autoclash/apps/desktop/internal/storage"
 )
 
+type probeUpdate struct {
+	Status  string `json:"status"`
+	Latency int    `json:"latency_ms,omitempty"`
+}
+
 type measurement struct {
+	Tests          map[string]probeUpdate  `json:"tests,omitempty"`
 	Sources        map[string]sourceStatus `json:"source_status,omitempty"`
 	Initialization bool                    `json:"initialization,omitempty"`
 	HistorySaved   bool                    `json:"history_saved,omitempty"`
@@ -105,7 +111,8 @@ func runMeasurement() {
 	emit := func(progress measurement) {
 		progressLock.Lock()
 		defer progressLock.Unlock()
-		if progress.Stage == last.Stage && (progress.Completed < last.Completed || progress.Completed != int64(progress.Total) && time.Since(lastUpdate) < 150*time.Millisecond) {
+		if progress.Sources == nil && progress.Tests == nil && progress.Stage == last.Stage &&
+			(progress.Completed < last.Completed || progress.Completed != int64(progress.Total) && time.Since(lastUpdate) < 150*time.Millisecond) {
 			return
 		}
 		last, lastUpdate = progress, time.Now()

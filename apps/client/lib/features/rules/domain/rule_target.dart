@@ -1,6 +1,23 @@
 import 'dart:io';
 
+import 'gfwlist_data.dart';
 import 'proxy_domain_rule.dart';
+
+final _domains = gfwListData.trim().split('\n').toSet();
+
+// Match complete labels. A direct exception under a broader proxy suffix wins.
+bool? _listDecision(String host) {
+  var hit = false;
+  for (
+    var suffix = host;
+    suffix.contains('.');
+    suffix = suffix.substring(suffix.indexOf('.') + 1)
+  ) {
+    if (_domains.contains('@@$suffix')) return false;
+    if (_domains.contains(suffix)) hit = true;
+  }
+  return hit ? true : null;
+}
 
 class IpPrefix {
   const IpPrefix._(this.address, this.bits);
@@ -86,6 +103,12 @@ class RuleTarget {
         continue;
       }
       if (rule.port != null && rule.port != port) continue;
+      if (rule.isGfwList) {
+        final decision = _listDecision(host);
+        if (decision != null)
+          return (local: false, rule: decision ? rule : null);
+        continue;
+      }
       if (rule.domain.isEmpty && rule.process != null) {
         return (local: false, rule: rule);
       }

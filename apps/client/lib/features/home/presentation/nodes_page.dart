@@ -67,6 +67,15 @@ class _NodesPageState extends State<NodesPage> {
         animation: Listenable.merge([vpn, native?.subscriptions]),
         builder: (context, _) {
           final snapshot = controller.snapshot;
+          if (native != null &&
+              native.hasMoreNodes &&
+              native.needsFirstPage &&
+              !native.loadingNodes &&
+              !native.pageError) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && native.needsFirstPage) native.loadNextPage();
+            });
+          }
           final query = _search.text.trim().toLowerCase();
           final nodes = native == null || (query.isEmpty && !_lowLatency)
               ? snapshot.nodes
@@ -129,10 +138,15 @@ class _NodesPageState extends State<NodesPage> {
                 SliverToBoxAdapter(
                   child: ListTile(
                     title: Text(
-                      native.nodeCount == 0
+                      native.progress != null
+                          ? '${native.progress} · ${native.nodeCount} 个节点'
+                          : native.nodeCount == 0
                           ? (native.measuring ? '正在测速' : '暂无可用节点')
                           : query.isNotEmpty || _lowLatency
                           ? '匹配 ${nodes.length} / ${snapshot.nodes.length}'
+                          : snapshot.nodes.isNotEmpty &&
+                                snapshot.nodes.first.probeStatus != null
+                          ? '${native.nodeCount} 个节点'
                           : '${native.nodeCount} 个可用节点',
                     ),
                     trailing:
@@ -227,7 +241,13 @@ class _NodesPageState extends State<NodesPage> {
                           node: selected ? snapshot.node! : node,
                           selected: selected,
                           palette: palette,
-                          onTap: () => controller.selectNode(node),
+                          onTap:
+                              node.selectable &&
+                                  (native == null ||
+                                      !native.measuring ||
+                                      selected)
+                              ? () => controller.selectNode(node)
+                              : null,
                         ),
                       );
                     },
@@ -239,6 +259,7 @@ class _NodesPageState extends State<NodesPage> {
                 MeasurementResults(
                   windows: windows,
                   nodes: measurement.nodes,
+                  tests: measurement.tests,
                   sourceTitles: sourceTitles,
                   active: {
                     ProxyGroup.proxy: ?snapshot.node?.id,
@@ -466,7 +487,7 @@ class _NodeCard extends StatelessWidget {
   final ProxyNode node;
   final bool selected;
   final AppPalette palette;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -523,13 +544,6 @@ class _LoadPageState extends State<_LoadPage> {
   @override
   Widget build(BuildContext context) {
     final native = widget.native;
-    if (native.snapshot.nodes.isEmpty &&
-        !native.loadingNodes &&
-        !native.pageError) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && native.snapshot.nodes.isEmpty) native.loadNextPage();
-      });
-    }
     return TextButton(
       onPressed: native.loadingNodes ? null : native.loadNextPage,
       child: Text(

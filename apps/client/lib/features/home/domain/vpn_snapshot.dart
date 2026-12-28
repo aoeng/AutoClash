@@ -8,6 +8,7 @@ class ProxyNode {
     required this.country,
     this.area,
     this.latencyMs,
+    this.probeStatus,
     this.selectionKind = NodeSelectionKind.automatic,
     this.id,
   });
@@ -16,6 +17,7 @@ class ProxyNode {
   final String country;
   final String? area;
   final int? latencyMs;
+  final String? probeStatus;
   final NodeSelectionKind selectionKind;
   final String? id;
 
@@ -27,7 +29,14 @@ class ProxyNode {
     return '$country · $normalizedArea';
   }
 
-  String get latencyLabel => latencyMs == null ? '—' : '$latencyMs ms';
+  bool get selectable => probeStatus == null || probeStatus == 'passed';
+
+  String get latencyLabel => switch (probeStatus) {
+    'queued' => '排队中',
+    'testing' => '测速中',
+    'failed' => '不可用',
+    _ => latencyMs == null ? '—' : '$latencyMs ms',
+  };
 
   ProxyNode copyWith({NodeSelectionKind? selectionKind}) {
     return ProxyNode(
@@ -35,6 +44,7 @@ class ProxyNode {
       country: country,
       area: area,
       latencyMs: latencyMs,
+      probeStatus: probeStatus,
       selectionKind: selectionKind ?? this.selectionKind,
       id: id,
     );

@@ -36,6 +36,7 @@ const (
 	KindSubdomains
 	// KindCIDR covers a single IP address or a network prefix.
 	KindCIDR
+	KindGFWList
 )
 
 // ParseKind maps a textual rule kind to Kind. An empty value selects exact
@@ -50,6 +51,8 @@ func ParseKind(value string) (Kind, error) {
 		return KindSubdomains, nil
 	case "cidr":
 		return KindCIDR, nil
+	case "gfwlist":
+		return KindGFWList, nil
 	default:
 		return KindExact, ErrUnknownKind
 	}
@@ -65,6 +68,8 @@ func (k Kind) String() string {
 		return "subdomains"
 	case KindCIDR:
 		return "cidr"
+	case KindGFWList:
+		return "gfwlist"
 	default:
 		return "unknown"
 	}
@@ -115,6 +120,9 @@ const (
 
 // Parse normalizes a destination. A leading "*." or "*" selects subdomains.
 func Parse(raw string, kind Kind) (Rule, error) {
+	if kind == KindGFWList && raw == "gfwlist.invalid" {
+		return Rule{Kind: kind, Domain: raw}, nil
+	}
 	if kind > KindCIDR {
 		return Rule{}, ErrUnknownKind
 	}
@@ -168,6 +176,9 @@ func (r Rule) Match(host string) bool {
 
 func (r Rule) matchDomain(host string) bool {
 	switch r.Kind {
+	case KindGFWList:
+		match, _ := GFWListMatch(host)
+		return match
 	case KindExact:
 		return host == r.Domain
 	case KindSubtree:

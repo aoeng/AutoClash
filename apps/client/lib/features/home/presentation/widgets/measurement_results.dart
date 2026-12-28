@@ -10,21 +10,29 @@ enum _ProbeStatus {
   passed('通过'),
   failed('失败'),
   queued('排队中'),
+  testing('测速中'),
+  unavailable('不可用'),
   backoff('退避中');
 
   const _ProbeStatus(this.label);
   final String label;
 
-  static _ProbeStatus of(NodeMeasurement node) => switch (node.status) {
-    'queued' => queued,
-    'backoff' => backoff,
-    _ => node.passed ? passed : failed,
-  };
+  static _ProbeStatus of(NodeMeasurement node, LiveProbe? live) =>
+      switch (live?.status ?? node.status) {
+        'testing' => testing,
+        'passed' => passed,
+        'failed' => failed,
+        'unavailable' => unavailable,
+        'queued' => queued,
+        'backoff' => backoff,
+        _ => node.passed ? passed : failed,
+      };
 }
 
 class MeasurementResults extends StatefulWidget {
   const MeasurementResults({
     required this.nodes,
+    this.tests = const {},
     this.windows,
     required this.sourceTitles,
     required this.active,
@@ -33,6 +41,7 @@ class MeasurementResults extends StatefulWidget {
 
   final WindowsProxyController? windows;
   final List<NodeMeasurement> nodes;
+  final Map<String, LiveProbe> tests;
   final Map<String, String> sourceTitles;
   final Map<ProxyGroup, String> active;
 
@@ -82,12 +91,24 @@ class _MeasurementResultsState extends State<MeasurementResults> {
     final query = _query.text.trim();
     final windows = widget.windows;
     final policy = windows?.nodePolicy ?? const NodePolicy();
+    var ready = 0, pending = 0, unavailable = 0;
     final filtered = widget.nodes.where((node) {
+      final live = widget.tests[node.id];
+      final status = _ProbeStatus.of(node, live);
+      if (status == _ProbeStatus.passed) ready++;
+      if (status == _ProbeStatus.queued || status == _ProbeStatus.testing)
+        pending++;
+      if (status == _ProbeStatus.unavailable) {
+        unavailable++;
+        if (_status == null && query.isEmpty && _mark == null) return false;
+      }
       if (!matchesNode(node, widget.sourceTitles, query)) return false;
       final mark = policy.markOf(node.id);
       if (_mark != null && _mark != mark) return false;
       if (_fast &&
-          (!node.passed || node.latencyMs > 100 || mark == NodeMark.blocked)) {
+          (status != _ProbeStatus.passed ||
+              (live?.latencyMs ?? node.latencyMs) > 100 ||
+              mark == NodeMark.blocked)) {
         return false;
       }
       if (_status == _ProbeStatus.passed && mark == NodeMark.blocked) {
@@ -95,7 +116,7 @@ class _MeasurementResultsState extends State<MeasurementResults> {
       }
       if (_group != null && !node.groups.contains(_group!.name)) return false;
       if (_country != null && (node.country ?? '') != _country) return false;
-      return _status == null || _status == _ProbeStatus.of(node);
+      return _status == null || _status == status;
     }).toList();
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -117,6 +138,22 @@ class _MeasurementResultsState extends State<MeasurementResults> {
                       TextButton(onPressed: _reset, child: const Text('重置')),
                   ],
                 ),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  children: [
+                    Text('共 ${widget.nodes.length}'),
+                    Text('可用 $ready'),
+                    Text('待测 $pending'),
+                    if (unavailable > 0)
+                      InkWell(
+                        onTap: () =>
+                            setState(() => _status = _ProbeStatus.unavailable),
+                        child: Text('不可用 $unavailable'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _query,
                   onChanged: (_) => setState(() {}),
@@ -179,7 +216,12 @@ class _MeasurementResultsState extends State<MeasurementResults> {
                 for (final group in widget.active.entries)
                   if (group.value == node.id) group.key.label,
               ];
-              final row = _MeasurementRow(node, widget.sourceTitles, uses);
+              final row = _MeasurementRow(
+                node,
+                widget.sourceTitles,
+                uses,
+                widget.tests[node.id],
+              );
               final id = node.id;
               if (windows == null || id == null) return row;
               final mark = policy.markOf(id);
@@ -275,7 +317,9 @@ String _udpLabel(NodeMeasurement node) {
 }
 
 class _MeasurementRow extends StatelessWidget {
-  const _MeasurementRow(this.node, this.sourceTitles, this.uses);
+  const _MeasurementRow(this.node, this.sourceTitles, this.uses, this.live);
+
+  final LiveProbe? live;
 
   final NodeMeasurement node;
   final Map<String, String> sourceTitles;
@@ -283,12 +327,15 @@ class _MeasurementRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status = _ProbeStatus.of(node);
+    final status = _ProbeStatus.of(node, live);
+    final latency = live?.latencyMs ?? node.latencyMs;
     final summary = switch (status) {
       _ProbeStatus.queued => '等待测速',
+      _ProbeStatus.testing => '正在测试 HTTPS',
+      _ProbeStatus.unavailable => '连续失败 · 等待复检',
       _ProbeStatus.backoff => '${_failureLabel(node.failure)} · 退避中',
       _ProbeStatus.failed => _failureLabel(node.failure),
-      _ProbeStatus.passed => 'HTTPS ${node.latencyMs} ms',
+      _ProbeStatus.passed => 'HTTPS $latency ms',
     };
     final speed = switch (node.downloadBps) {
       null => '下载未验证',
@@ -307,7 +354,7 @@ class _MeasurementRow extends StatelessWidget {
     final p = context.palette;
     final wide = MediaQuery.sizeOf(context).width >= 640;
     final brief = switch (status) {
-      _ProbeStatus.passed => '${node.latencyMs} ms',
+      _ProbeStatus.passed => '$latency ms',
       _ProbeStatus.backoff => '待重试',
       _ => status.label,
     };
@@ -323,13 +370,13 @@ class _MeasurementRow extends StatelessWidget {
             Icon(
               uses.isNotEmpty
                   ? Icons.radio_button_checked
-                  : node.passed
+                  : status == _ProbeStatus.passed
                   ? Icons.check_rounded
                   : status == _ProbeStatus.queued
                   ? Icons.more_horiz
                   : Icons.remove_rounded,
               size: 16,
-              color: node.passed ? p.ink : p.mutedInk,
+              color: status == _ProbeStatus.passed ? p.ink : p.mutedInk,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -362,7 +409,9 @@ class _MeasurementRow extends StatelessWidget {
               child: Text(
                 brief,
                 textAlign: TextAlign.right,
-                style: mono.copyWith(color: node.passed ? p.ink : p.mutedInk),
+                style: mono.copyWith(
+                  color: status == _ProbeStatus.passed ? p.ink : p.mutedInk,
+                ),
               ),
             ),
             const SizedBox(width: 10),

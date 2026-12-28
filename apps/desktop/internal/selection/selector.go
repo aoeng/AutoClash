@@ -18,6 +18,9 @@ var (
 // only belong to CurrentNetworkID and CurrentRoundID. RecentSuccessRate must
 // be computed from recent samples on that same network.
 type Candidate struct {
+	// Display-only inventory rows may be waiting or invalid. The selector
+	// always receives the verified candidate list separately.
+	ProbeStatus       string  `json:"probe_status,omitempty"`
 	ID                string  `json:"id"`
 	Name              string  `json:"name"`
 	Country           string  `json:"country,omitempty"`
