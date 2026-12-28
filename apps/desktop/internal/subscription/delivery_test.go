@@ -21,18 +21,29 @@ func TestOnlyExactBuiltInURLsHaveAlternateRoutes(t *testing.T) {
 	}
 	defer f.Close()
 	c, err := catalog.Read(f)
-	if err != nil || len(c.Sources) != len(publicPaths) {
-		t.Fatal("catalog and allowed public routes differ")
+	if err != nil {
+		t.Fatal(err)
 	}
+	rawCount := 0
 	for _, src := range c.Sources {
 		url := src.SubscriptionURL
 		routes := publicRoutes(src.ID, url, false)
+		if !strings.HasPrefix(url, rawOrigin) {
+			if routes != nil || publicRoutes(src.ID, url, true) != nil {
+				t.Fatal("a direct feed was sent to an alternate host")
+			}
+			continue
+		}
+		rawCount++
 		if len(routes) != 3 || !strings.HasPrefix(routes[0], publicCDN) || routes[1] != url || !strings.HasPrefix(routes[2], contentsAPI) {
 			t.Fatal("public route mismatch")
 		}
 		if publicRoutes("manual-1", url, false) != nil || publicRoutes(src.ID, url+"?extra=1", false) != nil || publicRoutes(src.ID, url+"/new", false) != nil {
 			t.Fatal("unexpected third-party route")
 		}
+	}
+	if rawCount != len(publicPaths) {
+		t.Fatal("retired source remains in the CDN allowlist")
 	}
 }
 

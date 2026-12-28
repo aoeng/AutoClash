@@ -174,7 +174,17 @@ void main() {
           .readAsStringSync();
       expect(jsonDecode(bundled), jsonDecode(original));
       final items = readCatalog(bundled);
-      expect(items, isNotEmpty);
+      expect(items, hasLength(3));
+      final restored = readCatalog(
+        bundled,
+        enabledIds: const {
+          'pawdroid-free-servers-sub',
+          'leon406-subcrawler-vless',
+        },
+      );
+      expect(restored.where((item) => item.enabled).map((item) => item.id), [
+        'pawdroid-free-servers-sub',
+      ]);
       expect(
         items.every(
           (item) =>

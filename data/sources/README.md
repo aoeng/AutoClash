@@ -1,16 +1,18 @@
-# 初始免费来源目录
+# 内置公开订阅
 
-[`catalog.json`](catalog.json) 是由 AI 于 2026-12-09 从 GitHub 活跃仓库和发布者 README 手工整理的首批公开订阅源。客户端只读取此静态清单，不含 GitHub 搜索程序、自动爬仓库计划任务或运行期间来源发现。
+[静态目录](catalog.json)于 2026-12-28 更新。客户端不搜索仓库或自动添加其他来源。三个来源默认关闭，用户按需启用。更新时仍按来源 ID 恢复开关，已退出目录的来源不会自动换成其他订阅，手动添加的订阅保持独立。
 
-初始清单包含 9 个格式提示或订阅 URL，来自 6 个近期有更新的公开项目。整理时确认这些 URL 由对应项目 README 链接，并对 URL 执行不下载订阅内容的 HTTP HEAD 检查，检查结果为 200。整理过程中不导入节点、收集凭证或声称节点当前可用。源站可以随时停运、改变内容或停止维护。
-
-| 发布者仓库 | 清单端点 | 声明的格式 | 目录中来源 ID |
+| 发布者与使用说明 | 格式 | 下载方式 | 来源 ID |
 | --- | --- | --- | --- |
-| [Pawdroid/Free-servers](https://github.com/Pawdroid/Free-servers) | 1 | 自动识别 | `pawdroid-free-servers-sub` |
-| [free-nodes/v2rayfree](https://github.com/free-nodes/v2rayfree) | 1 | 自动识别 | `free-nodes-v2rayfree-sub` |
-| [Leon406/SubCrawler](https://github.com/Leon406/SubCrawler) | 3 | VLESS、Hysteria2 与聚合列表，自动识别 | `leon406-subcrawler-*` |
-| [peasoft/NoMoreWalls](https://github.com/peasoft/NoMoreWalls) | 1 | Mihomo YAML | `peasoft-nomorewalls-mihomo` |
-| [MahdiBland/V2RayAggregator](https://github.com/mahdibland/V2RayAggregator) | 2 | Mihomo YAML | `mahdibland-shadowsocksaggregator-*` |
-| [yaney01/chromego_merge](https://github.com/yaney01/chromego_merge) | 1 | Mihomo YAML | `yaney01-chromego-merge-mihomo` |
+| [735754647/Free-Nodes](https://github.com/735754647/Free-Nodes) | Mihomo YAML | 发布者的 GitHub Pages 原址 | `735754647-free-nodes-mihomo` |
+| [Pawdroid/Free-servers](https://github.com/Pawdroid/Free-servers) | 自动识别 | GitHub Raw，可选 CDN | `pawdroid-free-servers-sub` |
+| [zhuhaiuk/free-nodes](https://github.com/zhuhaiuk/free-nodes) | Mihomo YAML | GitHub Raw，可选 CDN | `zhuhaiuk-free-nodes-mihomo` |
 
-为避免未经知情向第三方免费节点请求连接，所有来源默认 `enabled: false`。用户选择启用来源前应阅读其说明。客户端仍在用户网络上解析订阅，然后每次启用逐个进行当前网络的节点验证。未声明上游软件许可证的项目标记 `NOASSERTION`。分发前分别审视本项目的引擎许可证、第三方程序许可证、用户对外访问说明和计划中的商店政策。收录链接不表示 AutoClash 运营这些服务或担保其稳定性。
+## 怎样筛选
+
+1. 人工核对发布者说明、使用条件、固定 HTTPS 地址和仓库活跃度。HEAD 200 只代表链接有响应。
+2. 通过物理网卡获取公开列表，按客户端支持的协议与字段抽样。不加载订阅中的脚本、路由或 DNS 配置。
+3. 用两个不同域名的 HTTPS 204 请求测连通性，再复测第一个目标。优先保留在不同批次中仍有可用配置、规模适中且能补充其他来源的订阅。单次测试受网络、地区和时间影响，不代表长期表现。
+4. 发布时只更新目录元数据、[客户端资源](../../apps/client/assets/source-catalog.json)、[来源校验](../../apps/desktop/internal/catalog/catalog.go)和 [CDN 白名单](../../apps/desktop/internal/subscription/delivery.go)。不提交节点、凭证、个人配置或测试日志。
+
+请遵守发布者的使用条件。其中 Free-Nodes 供技术研究、网络测试和学习使用。仓库许可证只说明代码授权，不能据此推断节点的使用许可。公开节点可能随时停用或记录流量，避免通过它们传输敏感信息。

@@ -6,7 +6,7 @@ void main() {
     final controller = PreviewSubscriptionsController();
     addTearDown(controller.dispose);
 
-    expect(controller.sources.length, 6);
+    expect(controller.sources.length, 3);
     expect(controller.sources.every((source) => !source.enabled), isTrue);
 
     controller.setEnabled(controller.sources.first.id, true);

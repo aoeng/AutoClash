@@ -11,15 +11,8 @@ import (
 // Check both ID and byte-for-byte URL, including branch and lack of query.
 // The test compares the entire allowlist against data/sources/catalog.json.
 var publicPaths = map[string]string{
-	"pawdroid-free-servers-sub":                     "Pawdroid/Free-servers/main/sub",
-	"free-nodes-v2rayfree-sub":                      "free-nodes/v2rayfree/main/sub",
-	"leon406-subcrawler-vless":                      "Leon406/SubCrawler/master/sub/share/vless",
-	"leon406-subcrawler-hysteria2":                  "Leon406/SubCrawler/master/sub/share/hysteria2",
-	"leon406-subcrawler-a11":                        "Leon406/SubCrawler/main/sub/share/a11",
-	"peasoft-nomorewalls-mihomo":                    "peasoft/NoMoreWalls/master/list.meta.yml",
-	"mahdibland-shadowsocksaggregator-eternity":     "mahdibland/ShadowsocksAggregator/master/Eternity.yml",
-	"mahdibland-shadowsocksaggregator-eternity-air": "mahdibland/ShadowsocksAggregator/master/EternityAir.yml",
-	"yaney01-chromego-merge-mihomo":                 "yaney01/chromego_merge/main/sub/merged_proxies_new.yaml",
+	"pawdroid-free-servers-sub":  "Pawdroid/Free-servers/main/sub",
+	"zhuhaiuk-free-nodes-mihomo": "zhuhaiuk/free-nodes/main/clash_config.yaml",
 }
 
 const rawOrigin = "https://raw.githubusercontent.com/"

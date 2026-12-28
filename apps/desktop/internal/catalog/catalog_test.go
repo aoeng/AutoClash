@@ -23,8 +23,8 @@ func TestInitialCatalogIncludesOnlyOptInSourcesFromActivePublicProjects(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Sources) != 9 {
-		t.Fatalf("source count = %d, want 9", len(catalog.Sources))
+	if len(catalog.Sources) != 3 {
+		t.Fatalf("source count = %d, want 3", len(catalog.Sources))
 	}
 
 	publishers := make(map[string]struct{}, len(catalog.Sources))
@@ -34,8 +34,33 @@ func TestInitialCatalogIncludesOnlyOptInSourcesFromActivePublicProjects(t *testi
 			t.Fatalf("source %q is unexpectedly enabled", source.ID)
 		}
 	}
-	if len(publishers) != 6 {
-		t.Fatalf("publisher count = %d, want 6", len(publishers))
+	if len(publishers) != len(catalog.Sources) {
+		t.Fatal("curated sources should have distinct publishers")
+	}
+}
+
+func TestPagesEndpointRequiresExactReviewedSource(t *testing.T) {
+	c := validCatalog()
+	src := c.Sources[0]
+	src.ID = "735754647-free-nodes-mihomo"
+	src.PublisherRepository = "https://github.com/735754647/Free-Nodes"
+	src.SubscriptionURL = "https://735754647.github.io/Free-Nodes/clash.yaml"
+	c.Sources[0] = src
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*Source){
+		func(s *Source) { s.ID = "other" },
+		func(s *Source) { s.PublisherRepository = "https://github.com/other/repo" },
+		func(s *Source) { s.SubscriptionURL += "?q=1" },
+		func(s *Source) { s.SubscriptionURL += ".bak" },
+		func(s *Source) { s.SubscriptionURL = "https://other.github.io/Free-Nodes/clash.yaml" },
+	} {
+		c.Sources[0] = src
+		mutate(&c.Sources[0])
+		if !errors.Is(c.Validate(), ErrInvalidSource) {
+			t.Fatal("accepted an unreviewed Pages source")
+		}
 	}
 }
 

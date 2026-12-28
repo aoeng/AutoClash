@@ -109,7 +109,7 @@ func (catalog Catalog) Validate() error {
 func (source Source) validate(cataloguedAt time.Time) error {
 	if strings.TrimSpace(source.ID) == "" || strings.TrimSpace(source.Name) == "" ||
 		!validHTTPSGitHubRepository(source.PublisherRepository) ||
-		!validRawGitHubURL(source.SubscriptionURL) ||
+		!source.validEndpoint() ||
 		source.FormatHint == "" || source.LastPushedAt.IsZero() ||
 		source.URLCheckedAt.IsZero() || source.ReadmeEvidence == "" ||
 		source.URLCheck != "HEAD returned HTTP 200" || source.Enabled {
@@ -129,6 +129,16 @@ func validHTTPSGitHubRepository(value string) bool {
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
 	return len(parts) == 2 && parts[0] != "" && parts[1] != ""
+}
+
+// The Pages release has no equivalent in the repository's raw branch.
+// Bind the exception to one reviewed publisher, ID and exact URL.
+func (source Source) validEndpoint() bool {
+	if source.ID == "735754647-free-nodes-mihomo" {
+		return source.PublisherRepository == "https://github.com/735754647/Free-Nodes" &&
+			source.SubscriptionURL == "https://735754647.github.io/Free-Nodes/clash.yaml"
+	}
+	return validRawGitHubURL(source.SubscriptionURL)
 }
 
 func validRawGitHubURL(value string) bool {
