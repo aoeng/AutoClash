@@ -1,3 +1,27 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+// Parse both the JSON and the row objects off the UI isolate for large
+// Windows reports. asyncMap at the pipe boundary preserves frame order.
+FutureOr<Map<String, dynamic>> decodeWindowsEvent(String line) =>
+    line.length < 96 * 1024
+    ? jsonDecode(line) as Map<String, dynamic>
+    : compute(_parseLargeEvent, line, debugLabel: 'AutoClash node report');
+
+Map<String, dynamic> _parseLargeEvent(String line) {
+  final event = jsonDecode(line) as Map<String, dynamic>;
+  final raw = event['background'] as Map<String, dynamic>? ?? event;
+  final rows = raw['nodes'];
+  if (raw['stage'] != null && rows is List) {
+    raw['nodes'] = List<NodeMeasurement>.unmodifiable(
+      rows.map((n) => NodeMeasurement.fromJson(n as Map<String, dynamic>)),
+    );
+  }
+  return event;
+}
+
 enum MeasurementStage {
   idle,
   subscriptions,
@@ -81,6 +105,9 @@ class MeasurementSnapshot {
   const MeasurementSnapshot({
     this.stage = MeasurementStage.idle,
     this.completed = 0,
+    this.scanTotal = 0,
+    this.scanChecked = 0,
+    this.pending = 0,
     this.total = 0,
     this.message,
     this.nodes = const [],
@@ -106,12 +133,15 @@ class MeasurementSnapshot {
             if (row.id != null && !removed.contains(row.id)) row.id!: row,
         };
         for (final item in incoming ?? const []) {
-          final row = NodeMeasurement.fromJson(item as Map<String, dynamic>);
+          final row = item is NodeMeasurement
+              ? item
+              : NodeMeasurement.fromJson(item as Map<String, dynamic>);
           indexed[row.id!] = row;
         }
         return List.unmodifiable(indexed.values);
       }
       if (incoming == null && stage != MeasurementStage.done) return previous;
+      if (incoming is List<NodeMeasurement>) return incoming;
       return List.unmodifiable([
         for (final item in incoming ?? const [])
           NodeMeasurement.fromJson(item as Map<String, dynamic>),
@@ -121,6 +151,9 @@ class MeasurementSnapshot {
     return MeasurementSnapshot(
       stage: stage,
       completed: json['completed'] as int,
+      scanTotal: json['scan_total'] as int? ?? 0,
+      scanChecked: json['scan_checked'] as int? ?? 0,
+      pending: json['pending'] as int? ?? 0,
       total: json['total'] as int,
       message: json['message'] as String?,
       historySaved: json['history_saved'] == true,
@@ -144,6 +177,9 @@ class MeasurementSnapshot {
 
   final MeasurementStage stage;
   final int completed;
+  final int scanTotal;
+  final int scanChecked;
+  final int pending;
   final int total;
   final String? message;
   final List<NodeMeasurement> nodes;
@@ -162,6 +198,9 @@ class MeasurementSnapshot {
       : MeasurementSnapshot(
           stage: stage,
           completed: completed,
+          scanTotal: scanTotal,
+          scanChecked: scanChecked,
+          pending: pending,
           total: total,
           message: message,
           historySaved: historySaved,

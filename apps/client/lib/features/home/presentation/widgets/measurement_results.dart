@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
@@ -12,6 +15,7 @@ enum _ProbeStatus {
   queued('排队中'),
   testing('测速中'),
   unavailable('不可用'),
+  blocked('黑名单'),
   backoff('退避中');
 
   const _ProbeStatus(this.label);
@@ -24,6 +28,7 @@ enum _ProbeStatus {
         'failed' => failed,
         'unavailable' => unavailable,
         'queued' => queued,
+        'blocked' => blocked,
         'backoff' => backoff,
         _ => node.passed ? passed : failed,
       };
@@ -56,8 +61,55 @@ class _MeasurementResultsState extends State<MeasurementResults> {
   NodeMark? _mark;
   bool _fast = false;
   final _query = TextEditingController();
+  Timer? _debounce;
+  String _search = '';
+  List<NodeMeasurement>? _indexed;
+  final _byId = <String, _ProbeStatus>{};
+  final _countries = <String>{};
+  int _ready = 0, _pending = 0, _unavailable = 0;
+  final _matches = <NodeMeasurement, String>{};
+  List<NodeMeasurement>? _filtered;
+  Object? _filterKey;
+  Map<String, String>? _titles;
+
+  void _index() {
+    if (!mapEquals(_titles, widget.sourceTitles)) {
+      _titles = widget.sourceTitles;
+      _matches.clear();
+      _filtered = null;
+    }
+    if (identical(_indexed, widget.nodes)) return;
+    _indexed = widget.nodes;
+    _filtered = null;
+    _byId.clear();
+    _countries.clear();
+    _matches.clear();
+    _ready = _pending = _unavailable = 0;
+    for (final n in widget.nodes) {
+      _countries.add(n.country ?? '');
+      final status = _ProbeStatus.of(n, null);
+      if (n.id != null) _byId[n.id!] = status;
+      if (status == _ProbeStatus.passed) _ready++;
+      if (status == _ProbeStatus.queued || status == _ProbeStatus.testing) {
+        _pending++;
+      }
+      if (status == _ProbeStatus.unavailable) _unavailable++;
+    }
+  }
+
+  void _searchChanged(String value) {
+    _debounce?.cancel();
+    void apply() => setState(() => _search = value.trim().toLowerCase());
+    if (widget.nodes.length < 1000 || value.isEmpty) {
+      apply();
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 180), apply);
+    }
+  }
+
   @override
   void dispose() {
+    _debounce?.cancel();
     _query.dispose();
     super.dispose();
   }
@@ -77,48 +129,103 @@ class _MeasurementResultsState extends State<MeasurementResults> {
     _group = null;
     _country = null;
     _status = null;
+    _debounce?.cancel();
     _query.clear();
+    _search = '';
     _mark = null;
     _fast = false;
   });
 
   @override
   Widget build(BuildContext context) {
-    final countries = {
-      ?_country,
-      for (final node in widget.nodes) node.country ?? '',
-    }.toList()..sort();
-    final query = _query.text.trim();
+    _index();
+    final countries = {?_country, ..._countries}.toList()..sort();
+    final query = _search;
     final windows = widget.windows;
     final policy = windows?.nodePolicy ?? const NodePolicy();
-    var ready = 0, pending = 0, unavailable = 0;
-    final filtered = widget.nodes.where((node) {
-      final live = widget.tests[node.id];
-      final status = _ProbeStatus.of(node, live);
-      if (status == _ProbeStatus.passed) ready++;
-      if (status == _ProbeStatus.queued || status == _ProbeStatus.testing) {
-        pending++;
+    var ready = _ready, pending = _pending, unavailable = _unavailable;
+    var retryingHidden = false;
+    for (final entry in widget.tests.entries) {
+      final old = _byId[entry.key];
+      if (old == null) continue;
+      if (old == _ProbeStatus.passed) ready--;
+      if (old == _ProbeStatus.queued || old == _ProbeStatus.testing) pending--;
+      if (old == _ProbeStatus.unavailable) {
+        unavailable--;
+        retryingHidden = true;
       }
-      if (status == _ProbeStatus.unavailable) {
-        unavailable++;
-        if (_status == null && query.isEmpty && _mark == null) return false;
-      }
-      if (!matchesNode(node, widget.sourceTitles, query)) return false;
-      final mark = policy.markOf(node.id);
-      if (_mark != null && _mark != mark) return false;
-      if (_fast &&
-          (status != _ProbeStatus.passed ||
-              (live?.latencyMs ?? node.latencyMs) > 100 ||
-              mark == NodeMark.blocked)) {
-        return false;
-      }
-      if (_status == _ProbeStatus.passed && mark == NodeMark.blocked) {
-        return false;
-      }
-      if (_group != null && !node.groups.contains(_group!.name)) return false;
-      if (_country != null && (node.country ?? '') != _country) return false;
-      return _status == null || _status == status;
-    }).toList();
+      if (entry.value.status == 'passed') ready++;
+      if (entry.value.status == 'testing') pending++;
+    }
+    // Live probe counters should not rescan the entire inventory on each tick.
+    final key = (
+      _group,
+      _country,
+      _status,
+      _mark,
+      _fast,
+      query,
+      policy,
+      _fast || _status != null || retryingHidden ? widget.tests : null,
+    );
+    if (_filterKey != key) {
+      _filterKey = key;
+      _filtered = null;
+    }
+    final terms = query.isEmpty
+        ? const <String>[]
+        : query.split(RegExp(r'\s+'));
+    final filtered = _filtered ??=
+        (_group == null &&
+            _country == null &&
+            _status == null &&
+            _mark == null &&
+            !_fast &&
+            query.isEmpty &&
+            unavailable == 0)
+        ? widget.nodes
+        : widget.nodes
+              .where((node) {
+                final live = widget.tests[node.id];
+                final status = _ProbeStatus.of(node, live);
+                if (status == _ProbeStatus.unavailable &&
+                    _status == null &&
+                    query.isEmpty &&
+                    _mark == null) {
+                  return false;
+                }
+                if (terms.isNotEmpty) {
+                  final haystack = _matches[node] ??= [
+                    node.name,
+                    node.region,
+                    node.protocol,
+                    ...node.sourceIds.map(
+                      (id) => widget.sourceTitles[id] ?? id,
+                    ),
+                  ].join(' ').toLowerCase();
+                  if (!terms.every(haystack.contains)) return false;
+                }
+                final mark = policy.markOf(node.id);
+                if (_mark != null && _mark != mark) return false;
+                if (_fast &&
+                    (status != _ProbeStatus.passed ||
+                        (live?.latencyMs ?? node.latencyMs) > 100 ||
+                        mark == NodeMark.blocked)) {
+                  return false;
+                }
+                if (_status == _ProbeStatus.passed &&
+                    mark == NodeMark.blocked) {
+                  return false;
+                }
+                if (_group != null && !node.groups.contains(_group!.name)) {
+                  return false;
+                }
+                if (_country != null && (node.country ?? '') != _country) {
+                  return false;
+                }
+                return _status == null || _status == status;
+              })
+              .toList(growable: false);
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       sliver: SliverMainAxisGroup(
@@ -157,7 +264,7 @@ class _MeasurementResultsState extends State<MeasurementResults> {
                 const SizedBox(height: 10),
                 TextField(
                   controller: _query,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: _searchChanged,
                   decoration: const InputDecoration(
                     isDense: true,
                     prefixIcon: Icon(Icons.search_rounded),
@@ -333,6 +440,7 @@ class _MeasurementRow extends StatelessWidget {
     final latency = live?.latencyMs ?? node.latencyMs;
     final summary = switch (status) {
       _ProbeStatus.queued => '等待测速',
+      _ProbeStatus.blocked => '黑名单 · 已跳过',
       _ProbeStatus.testing => '正在测试 HTTPS',
       _ProbeStatus.unavailable => '连续失败 · 等待复检',
       _ProbeStatus.backoff => '${_failureLabel(node.failure)} · 退避中',

@@ -229,7 +229,9 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                           : windows.measurement;
                       return LinearProgressIndicator(
                         minHeight: 2,
-                        value: progress.total > 0
+                        value: progress.scanTotal > 0
+                            ? progress.scanChecked / progress.scanTotal
+                            : progress.total > 0
                             ? progress.completed / progress.total
                             : null,
                       );

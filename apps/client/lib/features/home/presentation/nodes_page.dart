@@ -420,7 +420,9 @@ class _MeasurementActions extends StatelessWidget {
                   ? '刷新订阅 ${result.completed} / ${result.total}'
                   : '正在刷新订阅并去重',
             MeasurementStage.preparing =>
-              '检查节点地址 ${result.completed} / ${result.total}',
+              result.total == 0
+                  ? '正在继续测速'
+                  : '检查节点地址 ${result.completed} / ${result.total}',
             MeasurementStage.https =>
               'HTTPS 测速 ${result.completed} / ${result.total}',
             MeasurementStage.udp =>
@@ -430,6 +432,8 @@ class _MeasurementActions extends StatelessWidget {
             MeasurementStage.done =>
               result.total == 0
                   ? '暂无节点'
+                  : result.pending > 0
+                  ? '已测 ${result.completed} / ${result.total} · 待测 ${result.pending}'
                   : '已测 ${result.completed} / ${result.total} 个节点',
             MeasurementStage.failed => '测速失败',
             MeasurementStage.canceled => '已取消测速',
@@ -452,6 +456,8 @@ class _MeasurementActions extends StatelessWidget {
                       : windows.cancelMeasurement,
                   child: const Text('取消'),
                 ),
+              if (result.scanTotal > 0)
+                Text('本轮 ${result.scanChecked} / ${result.scanTotal}'),
               if (label != null)
                 Text(
                   label,

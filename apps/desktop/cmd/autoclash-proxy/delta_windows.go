@@ -43,9 +43,12 @@ func (s *statusStream) detailsFor(m *measurement) *measurement {
 // the same ordered stream. A late subscriber, new round or final report
 // always gets a full baseline. Never mutate the owner's full inventory.
 func inventoryFrame(previous, next *measurement) *measurement {
-	if previous == nil || next == nil || previous.Stage != "subscriptions" || next.Stage != "subscriptions" ||
-		previous.Sources == nil || next.Sources == nil || previous.Total != next.Total ||
-		previous.Completed >= next.Completed || len(previous.Nodes) == 0 {
+	if previous == nil || next == nil || previous.Sources == nil || next.Sources == nil || len(previous.Nodes) == 0 {
+		return next
+	}
+	subscriptionUpdate := previous.Stage == "subscriptions" && next.Stage == "subscriptions" && previous.Total == next.Total && previous.Completed < next.Completed
+	checkpoint := next.Stage == "preparing" && next.Total == 0 && next.sweepProgress.Total > 0
+	if !subscriptionUpdate && !checkpoint {
 		return next
 	}
 	byID := make(map[string]*measurementNode, len(previous.Nodes))
@@ -96,6 +99,7 @@ func (s *statusStream) frame(next state) state {
 	if next.SourceRevision != previous.SourceRevision || next.State == "stopped" {
 		s.inventory = nil
 	}
+	baseline := s.inventory
 	if next.Background != nil && next.Background.Sources != nil {
 		s.inventory = next.Background
 	}
@@ -108,6 +112,8 @@ func (s *statusStream) frame(next state) state {
 		report := *next.Background
 		report.Nodes, report.Tests = nil, nil
 		next.Background = &report
+	} else if previous.Background != nil && s.details && next.Background != baseline {
+		next.Background = inventoryFrame(baseline, next.Background)
 	}
 	same := (previous.State == "running" || previous.State == "direct") &&
 		previous.Grouped == next.Grouped && len(previous.Groups) == len(next.Groups) &&

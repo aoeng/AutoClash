@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	recoveryLimit   = 12 << 20
-	reportLimit     = 16 << 20
+	recoveryLimit   = 24 << 20
+	reportLimit     = 24 << 20
 	commandLimit    = recoveryLimit + (1 << 20)
 	responseLimit   = recoveryLimit + reportLimit + (1 << 20)
 	recoveryVersion = 1

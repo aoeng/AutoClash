@@ -53,12 +53,11 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 		}
 		return measurement{Stage: "idle"}
 	}
-	timeout := 2 * time.Minute
+	// A completed batch is checkpointed before continuing. Leave enough
+	// time for large lists, but stay inside the recovery validity window.
+	timeout := 50 * time.Minute
 	var end uint64
 	if force || warmup {
-		if force {
-			timeout = 10 * time.Minute
-		}
 		end, _ = path.transferred()
 	} else {
 		var idle bool
@@ -74,7 +73,7 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 	request.QuickStart = false
 	a := newAdaptive(request, rules, path, network, nil, groupPlan{}, now)
 	if warmup && a.hasFreshProxy(now) {
-		if report := loadMeasurementHistory(cache.file, sources); report.Stage == "done" && report.Total > 0 {
+		if report := loadMeasurementHistory(cache.file, sources); report.Stage == "done" && report.Total > 0 && report.Completed == int64(report.Total) {
 			return report
 		}
 	}
@@ -128,6 +127,8 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 			// Make the first results available before slower feeds finish.
 			report := a.saveStopped(job, cache.file, result.round, result.message)
 			if report.Stage == "done" {
+				report.Stage, report.HistorySaved = "subscriptions", false
+				report.Completed, report.Total = int64(pending.total-pending.remaining), pending.total
 				emit(report)
 			}
 		}
@@ -135,6 +136,45 @@ func measureWhileStopped(ctx context.Context, request command, binary string, ca
 		}
 		if pending.failed > 0 {
 			result.message = "部分订阅刷新失败，保留有效历史节点"
+		}
+	}
+	// Resume the same inventory, never fetch subscriptions again mid-scan.
+	// The monitor cancels the whole job on network or tunnel changes. Each
+	// batch gets its own probe round and never reuses a canceled result.
+	for job.Err() == nil && !result.failed && (force || heavy.Load()) {
+		more := result.continuing()
+		if !force && pending != nil && !more {
+			more = a.hasUnmeasured(time.Now())
+		}
+		if !more {
+			break
+		}
+		pending = nil
+		checkpoint := a.saveStopped(job, cache.file, result.round, result.message)
+		if checkpoint.Stage != "done" {
+			cancel()
+			monitor.Wait()
+			return checkpoint
+		}
+		if store != nil && len(result.outcome.Results) > 0 {
+			_ = store.Save(history.Snapshot())
+		}
+		emit(result.checkpoint(checkpoint))
+		if !force {
+			select {
+			case <-job.Done():
+				continue
+			case <-time.After(time.Second):
+			}
+			if !heavy.Load() {
+				break
+			}
+		}
+		previousMessage := result.message
+		options = probeOptions{idle: true, force: force, since: result.since, stopped: true, policy: request.Policy}
+		result = runBackground(job, binary, sources, network, a.inventory, a.health, nil, options, &heavy, history, emit)
+		if result.message == "" {
+			result.message = previousMessage
 		}
 	}
 	err = job.Err()

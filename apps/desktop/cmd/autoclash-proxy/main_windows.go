@@ -543,11 +543,19 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 			}
 			report := adaptive.measurement(adaptive.plan, now, "done", result.message)
 			report.Initialization = result.forced
-			current.Background = &report
+			live := report
+			if result.continuing() {
+				adaptive.next = time.Time{}
+				if result.forced {
+					adaptive.resumeSweep = result.since
+					live = result.checkpoint(report)
+				}
+			}
+			current.Background = &live
 			stream.lastProgress = time.Time{}
 			emit(current)
 			saveReport(snapshot, &report)
-			if result.latencyOnly && adaptive.firstScan(now) {
+			if !adaptive.resumeSweep.IsZero() || result.latencyOnly && adaptive.firstScan(now) {
 				startBackground(now, false)
 			}
 		case <-processDone:
@@ -798,6 +806,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				}
 				adaptive.pool.retain(nil)
 				adaptive.cancelReview()
+				adaptive.resumeSweep = time.Time{}
 				adaptive.force, adaptive.next = true, time.Time{}
 				if adaptive.cancel != nil {
 					adaptive.cancel()
@@ -812,6 +821,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				if adaptive != nil {
 					queued := adaptive.force
 					adaptive.force = false
+					adaptive.resumeSweep = time.Time{}
 					if adaptive.cancel != nil && adaptive.forcedRunning {
 						adaptive.cancel()
 					}

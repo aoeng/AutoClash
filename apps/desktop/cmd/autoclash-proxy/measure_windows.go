@@ -17,6 +17,8 @@ type probeUpdate struct {
 }
 
 type measurement struct {
+	sweepProgress
+	Pending        int                     `json:"pending,omitempty"`
 	InventoryDelta bool                    `json:"inventory_delta,omitempty"`
 	Removed        []string                `json:"removed,omitempty"`
 	Tests          map[string]probeUpdate  `json:"tests,omitempty"`
@@ -109,6 +111,7 @@ func runMeasurement() {
 	binary := filepath.Join(filepath.Dir(executable), "mihomo.exe")
 	var progressLock sync.Mutex
 	var last measurement
+	var inventory *measurement
 	var lastUpdate time.Time
 	emit := func(progress measurement) {
 		progressLock.Lock()
@@ -117,7 +120,10 @@ func runMeasurement() {
 			(progress.Completed < last.Completed || progress.Completed != int64(progress.Total) && time.Since(lastUpdate) < 150*time.Millisecond) {
 			return
 		}
-		frame := inventoryFrame(&last, &progress)
+		frame := inventoryFrame(inventory, &progress)
+		if progress.Sources != nil {
+			inventory = &progress
+		}
 		last, lastUpdate = progress, time.Now()
 		if output.Encode(frame) != nil {
 			cancel()

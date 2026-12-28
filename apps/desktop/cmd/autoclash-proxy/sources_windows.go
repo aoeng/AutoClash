@@ -226,6 +226,7 @@ func (a *adaptiveSession) changeSources(request command, now time.Time) {
 	a.ready, a.changes, a.cancel = nil, nil, nil
 	a.probes.reset()
 	a.force, a.forcedRunning = false, false
+	a.resumeSweep = time.Time{}
 	a.pruneHealth(now)
 	a.beginFirstScan(now)
 }

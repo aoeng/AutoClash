@@ -122,7 +122,11 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   void _recordMeasurement(MeasurementSnapshot report) {
     switch (report.stage) {
       case MeasurementStage.done:
-        _record('测速完成 · 已测 ${report.completed} / ${report.total}');
+        _record(
+          report.pending > 0
+              ? '分批测速 · 已测 ${report.completed} / ${report.total} · 待测 ${report.pending}'
+              : '测速完成 · 已测 ${report.completed} / ${report.total}',
+        );
       case MeasurementStage.canceled:
         _record('测速已取消');
       case MeasurementStage.failed:
@@ -524,7 +528,12 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
           response.isEmpty) {
         return;
       }
-      final raw = jsonDecode(response) as Map<String, dynamic>;
+      final raw = await decodeWindowsEvent(response);
+      if (_disposed ||
+          revision != _measurementRevision ||
+          _measurementTask != null) {
+        return;
+      }
       if (summaryOnly && raw['stage'] != 'done') return;
       _measurement = _decodeReport(raw, const MeasurementSnapshot());
       if (!forRegions) releaseMeasurementDetails();
@@ -595,13 +604,19 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
               .transform(utf8.decoder)
               .transform(const LineSplitter())) {
         if (_disposed || _cancelMeasurement) continue;
-        final raw = jsonDecode(line) as Map<String, dynamic>;
+        final raw = await decodeWindowsEvent(line);
+        if (_disposed || _cancelMeasurement) continue;
         final queued =
-            idle &&
-            (raw['nodes'] as List?)?.any(
-                  (node) => node['status'] == 'queued',
-                ) ==
-                true;
+            (raw['pending'] as int? ?? 0) > 0 ||
+            (idle &&
+                raw['stage'] == 'done' &&
+                raw['pending'] == null &&
+                (raw['nodes'] as List?)?.any(
+                      (node) => node is NodeMeasurement
+                          ? node.status == 'queued'
+                          : node['status'] == 'queued',
+                    ) ==
+                    true);
         if (_details == 0 && raw['history_saved'] == true) {
           raw.remove('nodes');
         }
@@ -912,31 +927,33 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       _waitingHello = !resume;
       _waitingSnapshot = resume;
       _armDeadline();
-      link.states.listen(
-        (line) {
-          if (_disposed || link != _helper) return;
-          try {
-            _readState(line);
-          } on Object {
-            _fail('后台响应无效，请检查服务版本');
-          }
-        },
-        onError: (Object _) {
-          if (link == _helper) _fail('无法读取后台状态');
-        },
-        onDone: () {
-          if (link == _helper) {
-            if (link is ResidentLink &&
-                _desired &&
-                !_stopping &&
-                !_waitingHello) {
-              _recover('engine');
-            } else {
-              _fail('后台通信已中断，请检查服务状态');
-            }
-          }
-        },
-      );
+      link.states
+          .asyncMap(decodeWindowsEvent)
+          .listen(
+            (event) {
+              if (_disposed || link != _helper) return;
+              try {
+                _readState(event);
+              } on Object {
+                _fail('后台响应无效，请检查服务版本');
+              }
+            },
+            onError: (Object _) {
+              if (link == _helper) _fail('无法读取后台状态');
+            },
+            onDone: () {
+              if (link == _helper) {
+                if (link is ResidentLink &&
+                    _desired &&
+                    !_stopping &&
+                    !_waitingHello) {
+                  _recover('engine');
+                } else {
+                  _fail('后台通信已中断，请检查服务状态');
+                }
+              }
+            },
+          );
       if (resume) _send({'action': 'snapshot', 'light': _light});
     } on Object {
       _opening = null;
@@ -1202,8 +1219,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
     }
   }
 
-  void _readState(String line) {
-    final state = jsonDecode(line) as Map<String, dynamic>;
+  void _readState(Map<String, dynamic> state) {
     if (_waitingSnapshot) {
       if (state['resumed'] != true) return;
       _waitingSnapshot = false;

@@ -24,8 +24,7 @@ const (
 	backgroundBatch       = 32
 	firstProbeTimeout     = 2500 * time.Millisecond
 	firstProbeBatches     = 3
-	// Keep the full inventory visible, but bound the work of one explicit
-	// initialization. Untested rows stay queued for subsequent idle probes.
+	// Bound each batch, not the entire scan.
 	initializationBatch   = 1024
 	backgroundConcurrency = 4
 	idleBytesPerSecond    = 64 << 10
@@ -84,12 +83,15 @@ type adaptiveSession struct {
 	bytes                int64
 	deferred             bool
 	forcedRunning        bool
+	resumeSweep          time.Time
 	heavyAllowed         atomic.Bool
 	fastUntil            time.Time
 	fastRemaining        int
 }
 
 type backgroundResult struct {
+	sweep       sweepProgress
+	since       time.Time
 	latencyOnly bool
 	round       string
 	observed    map[string]capabilities
@@ -244,15 +246,17 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 	if a.ready != nil || now.Before(a.next) || len(a.request.Sources) == 0 || !a.path.valid() {
 		return
 	}
-	fast := !a.force && a.firstScan(now)
+	resume := !a.resumeSweep.IsZero()
+	forced := a.force || resume
+	fast := !forced && a.firstScan(now)
 	if !idle && len(a.inventory) == 0 && !a.force && !fast {
 		return
 	}
-	if !a.force && !a.hasDueNodes(now) {
+	if !forced && !a.hasDueNodes(now) {
 		return
 	}
-	timeout := 2 * time.Minute
-	if a.force {
+	timeout := 5 * time.Minute
+	if forced {
 		timeout = 10 * time.Minute
 	}
 	job, cancel := context.WithTimeout(context.WithValue(ctx, physicalKey{}, a.path), timeout)
@@ -260,8 +264,9 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 	a.cancel, a.changes, a.ready = cancel, changes, ready
 	a.job = job
 	inventory, health := maps.Clone(a.inventory), maps.Clone(a.health)
-	sources, network, force := a.request.Sources, a.network, a.force
-	options := probeOptions{idle: idle, force: force, refresh: force, first: fast, proxyOnly: a.request.proxyOnly}
+	sources, network, force := a.request.Sources, a.network, forced
+	options := probeOptions{idle: idle, force: force, refresh: a.force, first: fast, proxyOnly: a.request.proxyOnly, since: a.resumeSweep}
+	a.resumeSweep = time.Time{}
 	options.ranks = poolRanks(current.Groups)
 	options.policy = a.request.Policy
 	if !a.request.Light {
@@ -302,6 +307,8 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 }
 
 type probeOptions struct {
+	since                time.Time
+	discover             bool
 	policy               nodePolicy
 	pool                 *probePool
 	ranks                map[string]int
@@ -314,6 +321,9 @@ type probeOptions struct {
 func (o probeOptions) batchLimit() int {
 	if o.force {
 		return initializationBatch
+	}
+	if o.discover {
+		return 384
 	}
 	if o.reduced || o.first && (o.refresh || o.stopped) {
 		// App launch without a connection request only warms a small sample.
@@ -329,6 +339,8 @@ func (o probeOptions) params(network, round string) session.Params {
 		p.FirstSuccessWindow = 200 * time.Millisecond
 	} else if o.force {
 		p.Concurrency = windowsProbeConcurrency
+	} else if o.discover {
+		p.Concurrency = 20
 	} else if o.reduced {
 		p.Concurrency = 2
 	}
@@ -359,17 +371,32 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 			delete(health, id)
 		}
 	}
-	var due []session.AggregatedNode
-	for _, item := range session.Aggregate(groups) {
-		if options.policy.Blocked[item.Node.Fingerprint] {
-			continue
-		}
-		if force || !now.Before(health[item.Node.Fingerprint].next) {
-			due = append(due, item)
+	if force && options.since.IsZero() {
+		options.since = now
+	}
+	result.since = options.since
+	due, progress := pendingBatch(session.Aggregate(groups), health, &options, now)
+	orderProbes(due, options, network, history, health, now)
+	if force || options.discover || options.first {
+		due = spreadSources(due, options.batchLimit())
+	} else {
+		due = due[:min(options.batchLimit(), len(due))]
+	}
+	if progress.Total > 0 {
+		send := emit
+		result.sweep = progress
+		result.sweep.Checked += len(due)
+		emit = func(m measurement) {
+			m.sweepProgress = progress
+			if m.Stage == "https" {
+				m.Checked += int(m.Completed) + len(due) - m.Total
+			}
+			if m.Stage == "udp" || m.Stage == "download" {
+				m.Checked += len(due)
+			}
+			send(m)
 		}
 	}
-	orderProbes(due, options, network, history, health, now)
-	due = due[:min(options.batchLimit(), len(due))]
 	outbounds := prepareBackgroundOutbounds(ctx, due, originals, health, options, emit)
 	if len(outbounds) == 0 || ctx.Err() != nil {
 		return result
@@ -718,7 +745,7 @@ func (a *adaptiveSession) snapshot(now time.Time) (*recoverySnapshot, []session.
 		}
 		cached := recoveryNode{Name: node.Node.Name, SourceIDs: item.SourceIDs, Fields: node.Fields}
 		if !sample.at.IsZero() {
-			cached.Schedule = &probeSchedule{Tries: sample.tries, Next: sample.next, At: sample.at, Failure: sample.failure, History: sample.history}
+			cached.Schedule = &probeSchedule{Tries: sample.tries, Next: sample.next, At: sample.at, Failure: sample.failure, History: boundedHistory(sample.history, len(originals))}
 		}
 		if sample.check != nil && freshSample(sample.check.At, now) {
 			cached.HTTPS = sample.check
@@ -782,7 +809,7 @@ func (a *adaptiveSession) measurement(plan groupPlan, now time.Time, stage, mess
 		}
 		id := item.Node.Fingerprint
 		sample := a.health[id]
-		row := measurementNode{ID: id, History: sample.history, Name: item.Node.Name, Country: item.Node.Country, City: item.Node.City,
+		row := measurementNode{ID: id, History: boundedHistory(sample.history, len(a.health)), Name: item.Node.Name, Country: item.Node.Country, City: item.Node.City,
 			Protocol: item.Node.Type, Sources: item.SourceIDs, At: sample.at, Failure: sample.failure, Groups: members[id]}
 		if sample.check != nil {
 			row.Passed = freshSample(sample.check.At, now)
@@ -799,6 +826,11 @@ func (a *adaptiveSession) measurement(plan groupPlan, now time.Time, stage, mess
 		}
 		if row.At.IsZero() {
 			row.Status = "queued"
+			if a.request.Policy.Blocked[id] {
+				row.Status = "blocked"
+			} else {
+				result.Pending++
+			}
 		} else if sample.tries > 0 {
 			row.Status = "backoff"
 			if sample.tries >= 3 && !row.Passed {
