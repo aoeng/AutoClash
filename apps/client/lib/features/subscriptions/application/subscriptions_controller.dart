@@ -30,11 +30,10 @@ class PreviewSubscriptionsController extends ChangeNotifier
 
   PreviewSubscriptionsController({
     List<SubscriptionSource>? initialSources,
-    bool publicCdn = true,
+    this._publicCdn = true,
     this.onPublicSourcesChanged,
     this.onManualSourcesChanged,
-  }) : _sources = List.of(initialSources ?? previewSources),
-       _publicCdn = publicCdn;
+  }) : _sources = List.of(initialSources ?? previewSources);
 
   bool _publicCdn;
   @override

@@ -169,9 +169,13 @@ jobs:
           set -euo pipefail
           mkdir -p "$AUTOCLASH_UI_REPORT"
           # Test-only Noto Sans SC (OFL). Check the upstream Git blob before loading.
-          curl -fsSL --retry 3 --max-time 90 -o "$AUTOCLASH_CJK_FONT" \
-            'https://raw.githubusercontent.com/google/fonts/2894aab31764f10f29c421bdfd2340d3b382d384/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'
-          test "$(git hash-object "$AUTOCLASH_CJK_FONT")" = fb0637bafbcd804fe32152370a1225990745b4bc
+          font_blob=fb0637bafbcd804fe32152370a1225990745b4bc
+          if ! curl -fsSL --retry 2 --max-time 45 -o "$AUTOCLASH_CJK_FONT" \
+            'https://raw.githubusercontent.com/google/fonts/2894aab31764f10f29c421bdfd2340d3b382d384/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf'; then
+            curl -fsSL --retry 2 --max-time 90 -H 'Accept: application/vnd.github.raw+json' \
+              -o "$AUTOCLASH_CJK_FONT" "https://api.github.com/repos/google/fonts/git/blobs/$font_blob"
+          fi
+          test "$(git hash-object "$AUTOCLASH_CJK_FONT")" = "$font_blob"
           flutter pub get --enforce-lockfile
           flutter test -r expanded test/features/home/windows_proxy_controller_test.dart
           test "$(find "$AUTOCLASH_UI_REPORT" -name '*.png' | wc -l)" -eq 10
