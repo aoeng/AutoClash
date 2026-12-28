@@ -13,10 +13,11 @@ Linux 桌面端启动 Flutter 可执行文件同目录的 `autoclash-proxy`，�
 在带 systemd、GTK 3 和 `/dev/net/tun` 的 x86_64 桌面系统使用。先从 [Releases](https://github.com/aoeng/AutoClash/releases) 下载 Linux 包和同名校验文件。从 0.4.1+9 起，云端包已包含 Mihomo、安装脚本和声明文件。先核对发布来源，以下命令使用普通用户终端，仅在安装主机服务时请求管理员权限。
 
 ```bash
-sha256sum --check AutoClash-0.4.1-9-linux-x64.tar.gz.sha256 &&
-mkdir AutoClash-0.4.1-9 &&
-tar xzf AutoClash-0.4.1-9-linux-x64.tar.gz -C AutoClash-0.4.1-9 &&
-cd AutoClash-0.4.1-9 &&
+package=AutoClash-0.4.4-12 &&
+sha256sum --check "$package-linux-x64.tar.gz.sha256" &&
+mkdir "$package" &&
+tar xzf "$package-linux-x64.tar.gz" -C "$package" &&
+cd "$package" &&
 sha256sum --check components.sha256 &&
 sudo bash install-linux.sh "$USER" &&
 ./autoclash

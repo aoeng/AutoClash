@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="312" viewBox="0 0 1280 312" role="img" aria-labelledby="title description">
+  <title id="title">AutoClash</title>
+  <desc id="description">Windows 分流示意。默认直连，匹配规则后按用途分配到普通代理、游戏或视频下载组。</desc>
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1.2" fill="#ffffff" opacity=".17"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop stop-color="#090909" offset=".23"/>
+      <stop stop-color="#090909" stop-opacity=".7" offset=".45"/>
+      <stop stop-color="#090909" stop-opacity="0" offset=".72"/>
+      <stop stop-color="#090909" offset="1"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <g id="terminal">
+      <circle r="7" stroke="currentColor" stroke-width="2" fill="#101010"/>
+      <circle r="2.5" fill="currentColor"/>
+    </g>
+  </defs>
+  <rect width="1280" height="312" rx="24" fill="#090909"/>
+  <rect width="1280" height="312" rx="24" fill="url(#dots)"/>
+  <rect width="1280" height="312" rx="24" fill="url(#fade)"/>
+  <g fill="#fff" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', monospace">
+    <text x="68" y="78" font-size="18" letter-spacing="4" fill="#bdbdbd">ADAPTIVE ROUTING</text>
+    <text x="62" y="187" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-weight="700" font-size="104" letter-spacing="-5">AutoClash</text>
+    <text x="68" y="247" fill="#c5c5c5" font-size="21" letter-spacing="1.5">SYSTEM PROXY   /   TUN   /   VPN</text>
+    <g transform="translate(705 156)">
+      <circle r="142" fill="url(#glow)"/>
+      <g stroke="#636363" fill="none">
+        <circle r="90" stroke-width="6" stroke-dasharray="1 6.07"/>
+        <circle r="76"/>
+        <circle r="58" stroke="#464646" fill="#0c0c0c"/>
+      </g>
+      <path fill="white" d="M-39 30L-3-30H14L39 30H13L7 15H17L16 19L28 8L16-2L18 8H-10L-22 30ZM-5 1H15L7-17Z" fill-rule="evenodd"/>
+    </g>
+    <g fill="none" stroke-width="3" stroke-linecap="round">
+      <path stroke="#fff" d="M763 156H816C868 156 862 54 926 54H1052"/>
+      <path stroke="#a1a1a1" d="M794 156H865C927 156 921 122 967 122H1052"/>
+      <path stroke="#a1a1a1" d="M794 156H865C927 156 921 190 967 190H1052"/>
+      <path stroke="#a1a1a1" d="M794 156H816C868 156 862 258 926 258H1052"/>
+    </g>
+    <g color="#aaa">
+      <use href="#terminal" x="1052" y="54" color="#fff"/>
+      <use href="#terminal" x="1052" y="122"/>
+      <use href="#terminal" x="1052" y="190"/>
+      <use href="#terminal" x="1052" y="258"/>
+    </g>
+    <g font-size="22" letter-spacing="2" fill="#c0c0c0">
+      <text x="1080" y="61" fill="white" font-weight="bold">DIRECT</text>
+      <text x="1080" y="129">PROXY</text>
+      <text x="1080" y="197">GAME</text>
+      <text x="1080" y="265">MEDIA</text>
+    </g>
+  </g>
+</svg>

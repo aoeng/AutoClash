@@ -2,7 +2,7 @@
 
 ## 构建候选包
 
-推送 `main` 会自动执行 [AutoClash packages](../.github/workflows/packages.yml)。工作流从 [pubspec.yaml](../apps/client/pubspec.yaml) 读取版本，从 Go 模块读取工具链版本。Flutter 固定为 3.50.2。Windows、Linux 和 Android 并行构建。可在 [Actions](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 手动运行，勾选 `apple` 才会增加 Apple 任务。
+推送 `main` 会自动执行 [AutoClash packages](../.github/workflows/packages.yml)。工作流从 [pubspec.yaml](../apps/client/pubspec.yaml) 读取版本，从 Go 模块读取工具链版本。Flutter 固定为 3.50.2。Windows、Linux 和 Android 并行构建。在 [Actions](https://github.com/aoeng/AutoClash/actions/workflows/packages.yml) 手动运行时，勾选 `apple` 增加 Apple 扩展版任务。单独验证 iOS 时勾选 `ios_only`，优先只构建未签名的 iOS 应用，核对扩展标识、引擎、版本与 arm64 架构。开发包不具备直接安装条件。
 
 | 目标 | 内容 | 公开稳定版前的检查 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ Windows 日常任务还验证 HTTPS 响应停滞后的缓存、退避和恢复�
 
 ## Android 分架构更新
 
-按[签名流程](10-android.md#发布签名)完成三个架构的签名。使用 `android-v0.4.3+11` 格式的标签，在同一草稿内上传 `AutoClash-0.4.3-11-android-<ABI>.apk` 和各自的 `.sha256`，按实际版本替换。发布前核对三个文件的 GitHub 资产 `digest`、大小、包名、架构和证书。客户端读取 GitHub Releases 元数据，不需要把 Android 密钥传到 Actions 或改动 Windows 清单。
+按[签名流程](10-android.md#发布签名)完成三个架构的签名。跨平台版本使用 `v0.4.4+12` 格式的标签，单独发布 Android 也可用 `android-v0.4.4+12`。在同一草稿内上传 `AutoClash-0.4.4-12-android-<ABI>.apk` 和各自的 `.sha256`，按实际版本替换。发布前核对三个文件的 GitHub 资产 `digest`、大小、包名、架构和证书。客户端读取 GitHub Releases 元数据，不需要把 Android 密钥传到 Actions 或改动 Windows 清单。
 
 ## Windows 签名更新
 
