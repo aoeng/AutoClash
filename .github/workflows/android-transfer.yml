@@ -53,8 +53,8 @@ jobs:
             universal) suffix="" ;;
             *) exit 1 ;;
           esac
-          [[ "$tag" =~ ^android(-linux)?-v([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)$ ]]
-          file="AutoClash-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-android$suffix"
+          [[ "$tag" =~ ^(android(-linux)?-)?v([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)$ ]]
+          file="AutoClash-${BASH_REMATCH[3]}-${BASH_REMATCH[4]}-android$suffix"
           test -n "$sha"
           test "$(gh api "$repo/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
           echo "FILE=$file" >> "$GITHUB_ENV"
