@@ -633,6 +633,31 @@ void main() {
     await tester.pump();
     expect(controller.background.nodes, same(rows));
     expect(controller.background.tests['a']?.status, 'testing');
+    host.link.emit({
+      ...active,
+      'progress_only': true,
+      'background': {
+        'stage': 'subscriptions',
+        'completed': 1,
+        'total': 2,
+        'inventory_delta': true,
+        'removed': ['a'],
+        'nodes': [
+          {
+            'name': '新节点',
+            'id': 'b',
+            'protocol': 'trojan',
+            'at': '2026-12-01T00:00:00Z',
+            'latency_ms': 0,
+            'sources': [subscriptions.sources.single.id],
+            'status': 'queued',
+          },
+        ],
+      },
+    });
+    await tester.pump();
+    expect(controller.background.nodes.single.id, 'b');
+    expect(controller.background.tests, isEmpty);
     controller.watchMeasurements(false);
     finish();
   });

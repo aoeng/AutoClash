@@ -23,6 +23,12 @@ func TestGFWListPriority(t *testing.T) {
 	if proxy, direct := routing.GFWListMatch("api.github.com"); !proxy || direct {
 		t.Fatal("proxy suffix lost")
 	}
+	if !list.Match("example.github.io") || !list.Match("github.io") {
+		t.Fatal("hosting service dropped from built-in list")
+	}
+	if _, err := routing.Parse("github.io", routing.KindSubtree); err == nil {
+		t.Fatal("ordinary rules must keep rejecting public suffixes")
+	}
 	if proxy, direct := routing.GFWListMatch("dl.google.com"); proxy || !direct {
 		t.Fatal("direct exception lost")
 	}

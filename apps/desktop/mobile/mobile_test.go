@@ -38,6 +38,26 @@ func TestEngineConfig(t *testing.T) {
 	}
 }
 
+func TestBundledGFWListLoadsIntoMihomo(t *testing.T) {
+	log.SetLevel(log.SILENT)
+	C.SetHomeDir(t.TempDir())
+	list := portable.DomainRule{Domain: "gfwlist.invalid", Kind: "gfwlist"}
+	if _, ok := portable.ParseRules([]portable.DomainRule{list, list}); ok {
+		t.Fatal("duplicate list expansion allowed")
+	}
+	rules, ok := portable.ParseRules([]portable.DomainRule{{Domain: "example.org", Kind: "exact"}, list})
+	if !ok {
+		t.Fatal("built-in rules rejected")
+	}
+	cfg, err := engineConfig(rules, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Rules) < 4000 || cfg.Rules[0].Adapter() != selectorName || cfg.Rules[1].Adapter() != "DIRECT" || cfg.Rules[len(cfg.Rules)-2].Adapter() != selectorName || cfg.Rules[len(cfg.Rules)-1].Adapter() != "DIRECT" {
+		t.Fatal("user, exceptions, proxy domains and fallback out of order")
+	}
+}
+
 func TestInvalidStartAndStop(t *testing.T) {
 	for _, raw := range []string{
 		`{"action":"start","sources":[{"id":"a","url":"http://example.org"}]}`,

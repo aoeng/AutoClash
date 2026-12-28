@@ -184,7 +184,11 @@ class _RulesCard extends StatelessWidget {
                       SizedBox(
                         width: 84,
                         child: Text(
-                          rule.domain.isEmpty ? '' : rule.scope.label,
+                          rule.isGfwList
+                              ? '域名列表'
+                              : rule.domain.isEmpty
+                              ? ''
+                              : rule.scope.label,
                           style: TextStyle(
                             fontSize: 12,
                             color: palette.mutedInk,
@@ -248,6 +252,7 @@ class _RulesCard extends StatelessWidget {
               ],
             ),
           Switch(
+            key: ObjectKey(rule),
             value: rule.enabled,
             onChanged: (enabled) => controller.toggleRule(rule, enabled),
           ),

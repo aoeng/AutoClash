@@ -167,7 +167,7 @@ func (r Rule) Match(host string) bool {
 		addr, err := netip.ParseAddr(strings.TrimSpace(host))
 		return err == nil && r.Prefix.Contains(addr)
 	}
-	normalized, err := normalizeDomain(host)
+	normalized, err := normalizeDestination(host)
 	if err != nil {
 		return false
 	}
@@ -195,6 +195,20 @@ func isSubdomain(host, domain string) bool {
 }
 
 func normalizeDomain(text string) (string, error) {
+	ascii, err := normalizeDestination(text)
+	if err != nil {
+		return "", err
+	}
+	publicSuffix, _ := publicsuffix.PublicSuffix(ascii)
+	if publicSuffix == ascii {
+		return "", ErrPublicSuffixOnly
+	}
+	return ascii, nil
+}
+
+// A built-in list may name a hosting service such as github.io. Keep
+// rejecting public suffixes in user rules and registry suffixes everywhere.
+func normalizeDestination(text string) (string, error) {
 	cleaned := strings.TrimRight(strings.ToLower(strings.TrimSpace(text)), ".")
 	if cleaned == "" {
 		return "", ErrEmptyDomain
@@ -212,8 +226,8 @@ func normalizeDomain(text string) (string, error) {
 		return "", ErrEmptyDomain
 	}
 
-	publicSuffix, _ := publicsuffix.PublicSuffix(ascii)
-	if publicSuffix == ascii {
+	publicSuffix, icann := publicsuffix.PublicSuffix(ascii)
+	if publicSuffix == ascii && (icann || !strings.Contains(ascii, ".")) {
 		return "", ErrPublicSuffixOnly
 	}
 	return ascii, nil

@@ -21,7 +21,7 @@ func loadGFWList() ([]string, []string) {
 			continue
 		}
 		host, exception := strings.CutPrefix(row, "@@")
-		domain, err := normalizeDomain(host)
+		domain, err := normalizeDestination(host)
 		if err != nil || domain != host || !strings.Contains(host, ".") || strings.ContainsAny(host, ",/ *|") {
 			continue
 		}

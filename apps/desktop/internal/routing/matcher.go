@@ -45,7 +45,7 @@ func (m *Matcher) Match(host string) (Match, bool) {
 		}
 		return Match{}, false
 	}
-	normalized, err := normalizeDomain(host)
+	normalized, err := normalizeDestination(host)
 	if err != nil {
 		return Match{}, false
 	}

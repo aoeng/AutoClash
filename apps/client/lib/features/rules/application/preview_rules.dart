@@ -19,6 +19,7 @@ List<ProxyDomainRule> initialPreviewRules() {
       domain: ProxyDomainRule.listKey,
       kind: RuleKind.builtin,
       enabled: true,
+      scope: RuleScope.subtree,
     ),
     for (final domain in builtinDomains)
       ProxyDomainRule(

@@ -10,7 +10,8 @@ void main() {
     final builtin = controller.rules
         .where((rule) => rule.kind == RuleKind.builtin)
         .toList(growable: false);
-    expect(builtin.length, 10);
+    expect(builtin.where((rule) => !rule.isGfwList), hasLength(10));
+    expect(builtin.singleWhere((rule) => rule.isGfwList).wireKind, 'gfwlist');
     expect(controller.rules.every((rule) => rule.enabled), isTrue);
 
     controller.setEnabled('google.com', false);

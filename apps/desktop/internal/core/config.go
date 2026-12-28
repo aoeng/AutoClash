@@ -135,7 +135,6 @@ func Generate(config Config) ([]byte, error) {
 			Type:    "select",
 			Proxies: groupProxies,
 		}},
-		Rules: compileRules(config.Rules, config.SelectorName),
 	}
 	if config.TunnelDevice != "" {
 		document.FindProcessMode = "off"
@@ -165,6 +164,8 @@ func Generate(config Config) ([]byte, error) {
 				}
 			}
 		}
+	} else {
+		document.Rules = compileRules(config.Rules, config.SelectorName)
 	}
 	if config.DisableTUN {
 		document.TUN.Enable = false

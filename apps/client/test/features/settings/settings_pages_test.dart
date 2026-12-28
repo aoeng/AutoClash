@@ -25,10 +25,22 @@ void main() {
     expect(find.text('google.com'), findsOneWidget);
     expect(find.text('内置规则'), findsOneWidget);
 
-    final firstSwitch = tester.widget<Switch>(find.byType(Switch).first);
-    expect(firstSwitch.value, isTrue);
+    expect(find.text('GFWList'), findsOneWidget);
+    final list = controller.rules.singleWhere((rule) => rule.isGfwList);
+    final domain = controller.rules.singleWhere(
+      (rule) => rule.domain == 'google.com',
+    );
+    final toggle = find.byKey(ObjectKey(domain));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tester.tap(find.byKey(ObjectKey(list)));
+    await tester.pump();
+    expect(
+      controller.rules.singleWhere((rule) => rule.isGfwList).enabled,
+      isFalse,
+    );
+    expect(tester.widget<Switch>(toggle).value, isTrue);
 
-    await tester.tap(find.byType(Switch).first);
+    await tester.tap(toggle);
     await tester.pump();
 
     final google = controller.rules.firstWhere(
