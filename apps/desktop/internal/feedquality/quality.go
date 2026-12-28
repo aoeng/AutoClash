@@ -12,6 +12,9 @@ const (
 )
 
 type Review struct {
+	// In-memory round identity. Wall clock timestamps can coincide on
+	// fast back-to-back measurements, especially on Windows.
+	round       string
 	LowRounds   int       `json:"low_rounds,omitempty"`
 	Reviewed    time.Time `json:"reviewed_at,omitzero"`
 	LastSuccess time.Time `json:"last_success,omitzero"`
@@ -19,7 +22,7 @@ type Review struct {
 
 func (r Review) Restore(now time.Time) Review {
 	if r.Reviewed.After(now) || r.Reviewed.IsZero() || now.Sub(r.Reviewed) > time.Hour {
-		r.Reviewed, r.LowRounds = time.Time{}, 0
+		r.Reviewed, r.LowRounds, r.round = time.Time{}, 0, ""
 	}
 	if r.LastSuccess.After(now) {
 		r.LastSuccess = time.Time{}
@@ -62,11 +65,11 @@ func (r Review) Sample(ids []string) []string {
 func Poor(passed, tested int) bool { return tested > 0 && passed*100 < tested*5 }
 
 // Only the owner of a successful, current round may advance a review.
-func (r Review) Complete(passed, tested int, at time.Time) Review {
-	if tested <= 0 || passed < 0 || passed > tested || !at.After(r.Reviewed) {
+func (r Review) Complete(round string, passed, tested int, at time.Time) Review {
+	if round == "" || r.round == round || tested <= 0 || passed < 0 || passed > tested || at.IsZero() || at.Before(r.Reviewed) {
 		return r
 	}
-	r.Reviewed = at
+	r.Reviewed, r.round = at, round
 	if Poor(passed, tested) {
 		r.LowRounds = min(LowLimit, r.LowRounds+1)
 	} else {

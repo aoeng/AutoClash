@@ -414,7 +414,7 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 		}
 		at := time.Now()
 		rememberSuccess(inventory, health, due)
-		partial := plan.commit(inventory, health, at)
+		partial := plan.commit(inventory, health, result.round, at)
 		if force && result.sweep.Checked == result.sweep.Total {
 			restoreRecovered(inventory, health, options.policy, options.since)
 		}

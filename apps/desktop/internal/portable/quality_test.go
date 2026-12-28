@@ -25,8 +25,10 @@ func TestQualityScanRetainsSharedAndDefersTail(t *testing.T) {
 	}
 	groups[0].Nodes[99].Fingerprint = "shared"
 	groups[1].Nodes = []subscription.Node{{Fingerprint: "winner"}, {Fingerprint: "shared"}}
+	round := 0
 	run := func(ctx context.Context, plan ScanPlan) (session.Outcome, ScanReport, error) {
-		return Scan(ctx, groups, session.Params{NetworkID: "n", RoundID: "r", Concurrency: 4}, probe.NewHistory(10), qualityTester{}, plan)
+		round++
+		return Scan(ctx, groups, session.Params{NetworkID: "n", RoundID: strconv.Itoa(round), Concurrency: 4}, probe.NewHistory(10), qualityTester{}, plan)
 	}
 	result, report, err := run(t.Context(), ScanPlan{})
 	if err != nil || !result.Found || len(result.Results) != 32 || len(report.Deferred) != 69 || report.Deferred["shared"] {
@@ -38,8 +40,11 @@ func TestQualityScanRetainsSharedAndDefersTail(t *testing.T) {
 	}
 	plan := ScanPlan{Manual: true, Previous: report.Sources}
 	result, full, err := run(t.Context(), plan)
-	if err != nil || len(result.Candidates) != 101 || len(full.Deferred) != 0 || full.Sources["big"].LowRounds != 2 {
-		t.Fatal("manual refresh was not exhaustive")
+	if err != nil || len(result.Candidates) != 101 || len(full.Deferred) != 0 {
+		t.Fatalf("manual refresh: %v, candidates %d, deferred %d", err, len(result.Candidates), len(full.Deferred))
+	}
+	if got := full.Sources["big"].LowRounds; got != 2 {
+		t.Fatalf("second low-quality round: got %d, want 2", got)
 	}
 	plan.Failed = map[string]bool{"big": true}
 	_, cached, err := run(t.Context(), plan)

@@ -94,7 +94,7 @@ func Scan(ctx context.Context, groups []session.SourceNodes, params session.Para
 			}
 		}
 		if !plan.Failed[id] {
-			q.Review = q.Complete(passed, len(samples[id]), now)
+			q.Review = q.Complete(params.RoundID, passed, len(samples[id]), now)
 		}
 		q.Reduced = q.Review.Reduced()
 		report.Sources[id] = q

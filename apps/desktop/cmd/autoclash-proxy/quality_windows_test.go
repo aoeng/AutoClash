@@ -44,7 +44,7 @@ func TestQualityGateSamplingCooldownAndRecovery(t *testing.T) {
 				h[id] = healthSample{at: now, check: &recoveryHTTPS{At: now, Latency: 123}}
 			}
 			if j == 7 {
-				if !p.commit(inv, h, now) || inv["big"].review.LowRounds != i {
+				if !p.commit(inv, h, strconv.Itoa(i), now) || inv["big"].review.LowRounds != i {
 					t.Fatal("partial batch penalized")
 				}
 				_, rest, _ := planAt(now, false)
@@ -54,7 +54,7 @@ func TestQualityGateSamplingCooldownAndRecovery(t *testing.T) {
 			}
 		}
 		rememberSuccess(inv, h, due)
-		if p.commit(inv, h, now) {
+		if p.commit(inv, h, strconv.Itoa(i), now) {
 			t.Fatal("complete batch treated as partial")
 		}
 		r := inv["big"].review

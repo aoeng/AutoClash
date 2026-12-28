@@ -595,6 +595,15 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
                 ? 3
                 : 8,
           );
+          final now = DateTime.now();
+          for (final status in _sourceStatuses.values) {
+            final due = status.reviewAt;
+            if (due != null &&
+                due.isAfter(now) &&
+                due.difference(now) < idleDelay) {
+              idleDelay = due.difference(now);
+            }
+          }
         }
         final previous = _measurement;
         _measurement = next;

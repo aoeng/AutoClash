@@ -132,7 +132,7 @@ func (p qualityPlan) candidates(nodes []session.AggregatedNode, inventory map[st
 	return pendingBatch(filtered, health, opts, now)
 }
 
-func (p qualityPlan) commit(inventory map[string]sourceInventory, health map[string]healthSample, now time.Time) bool {
+func (p qualityPlan) commit(inventory map[string]sourceInventory, health map[string]healthSample, round string, now time.Time) bool {
 	partial := false
 	for src, w := range p.windows {
 		passed, tested := w.count(health)
@@ -141,7 +141,7 @@ func (p qualityPlan) commit(inventory map[string]sourceInventory, health map[str
 			continue
 		}
 		item := inventory[src]
-		item.review = item.review.Complete(passed, tested, now)
+		item.review = item.review.Complete(round, passed, tested, now)
 		inventory[src] = item
 	}
 	return partial

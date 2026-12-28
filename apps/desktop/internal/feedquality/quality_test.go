@@ -13,11 +13,12 @@ func TestBoundaryBackoffAndRecovery(t *testing.T) {
 	now := time.Now()
 	r := Review{}
 	for i, delay := range []time.Duration{5, 10, 30, 30} {
-		r = r.Complete(1, 30, now)
+		round := strconv.Itoa(i)
+		r = r.Complete(round, 1, 30, now)
 		if r.Reduced() != (i >= 2) || r.Retry() != now.Add(delay*time.Minute) {
 			t.Fatal("backoff")
 		}
-		if r.Complete(0, 30, now) != r || r.Complete(0, 0, now.Add(time.Second)) != r {
+		if r.Complete(round, 0, 30, now.Add(time.Second)) != r || r.Complete("empty", 0, 0, now.Add(time.Second)) != r {
 			t.Fatal("duplicate or empty window")
 		}
 		now = r.Retry()
@@ -25,8 +26,17 @@ func TestBoundaryBackoffAndRecovery(t *testing.T) {
 	if r.Restore(now.Add(2*time.Hour)).Reduced() || r.Restore(r.Reviewed.Add(-time.Minute)).Reduced() {
 		t.Fatal("stale policy restored")
 	}
-	if got := r.Complete(1, 20, now); got.LowRounds != 0 || !got.Retry().IsZero() {
+	if got := r.Complete("recover", 1, 20, now); got.LowRounds != 0 || !got.Retry().IsZero() {
 		t.Fatal("did not recover")
+	}
+}
+
+func TestEqualTimestampsDoNotMergeDistinctRounds(t *testing.T) {
+	at := time.Unix(1000, 0)
+	first := Review{}.Complete("a", 0, 30, at)
+	next := first.Complete("b", 0, 30, at)
+	if next.LowRounds != 2 || next.Complete("b", 0, 30, at.Add(time.Second)) != next || next.Complete("old", 0, 30, at.Add(-time.Minute)) != next {
+		t.Fatal("round identity lost")
 	}
 }
 
