@@ -140,7 +140,12 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
 
   void toggleMeasurement() {
     if (!canMeasure) return;
-    unawaited(_send({'action': measuring ? 'cancel' : 'initialize'}));
+    unawaited(
+      _send({
+        'action': measuring ? 'cancel' : 'initialize',
+        if (!measuring && !subscriptions.publicCdn) 'no_cdn': true,
+      }),
+    );
   }
 
   bool get _active =>
@@ -178,6 +183,7 @@ class NativeVpnController extends ChangeNotifier implements VpnController {
     unawaited(
       _send({
         'action': 'start',
+        if (!subscriptions.publicCdn) 'no_cdn': true,
         if (desktopTun case final useTun?) 'mode': useTun() ? 'tun' : 'proxy',
         'sources': [
           for (final entry in _sources.entries)

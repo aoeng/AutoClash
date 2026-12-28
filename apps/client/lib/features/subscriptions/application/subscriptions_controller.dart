@@ -7,6 +7,8 @@ enum ManualSourceError { invalidUrl, duplicate, missing }
 
 abstract interface class SubscriptionsController implements Listenable {
   List<SubscriptionSource> get sources;
+  bool get publicCdn;
+  void setPublicCdn(bool enabled);
 
   void setEnabled(String id, bool enabled);
   void enablePublicSources();
@@ -28,12 +30,30 @@ class PreviewSubscriptionsController extends ChangeNotifier
 
   PreviewSubscriptionsController({
     List<SubscriptionSource>? initialSources,
+    bool publicCdn = true,
     this.onPublicSourcesChanged,
     this.onManualSourcesChanged,
-  }) : _sources = List.of(initialSources ?? previewSources);
+  }) : _sources = List.of(initialSources ?? previewSources),
+       _publicCdn = publicCdn;
+
+  bool _publicCdn;
+  @override
+  bool get publicCdn => _publicCdn;
+
+  @override
+  void setPublicCdn(bool enabled) {
+    if (_publicCdn == enabled) return;
+    _publicCdn = enabled;
+    onPublicSourcesChanged?.call([
+      for (final s in _sources)
+        if (!s.isManual && s.enabled) s.id,
+    ]);
+    notifyListeners();
+  }
 
   List<SubscriptionSource> _sources;
-  void restoreSources(List<SubscriptionSource> sources) {
+  void restoreSources(List<SubscriptionSource> sources, {bool? publicCdn}) {
+    _publicCdn = publicCdn ?? _publicCdn;
     _sources = List.of(sources);
     notifyListeners();
   }

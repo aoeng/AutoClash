@@ -216,6 +216,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
     );
     _subscriptions = PreviewSubscriptionsController(
       initialSources: sources,
+      publicCdn: preferences['no_public_cdn'] != true,
       onPublicSourcesChanged: Platform.isWindows
           ? (_) => _savePreferences()
           : null,
@@ -599,6 +600,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
       'silent_start': settings.silentStart,
       'auto_connect': settings.autoConnect,
     },
+    if (!_subscriptions.publicCdn) 'no_public_cdn': true,
     'public_ids': [
       for (final s in _subscriptions.sources)
         if (!s.isManual && s.enabled) s.id,
@@ -697,7 +699,10 @@ class _AutoClashAppState extends State<AutoClashApp> {
       region: prefs['game_region'] as String? ?? '',
       save: () => _writer.replace(_localPreferences(next)),
       apply: () {
-        _subscriptions.restoreSources([...public, ...manual]);
+        _subscriptions.restoreSources([
+          ...public,
+          ...manual,
+        ], publicCdn: prefs['no_public_cdn'] != true);
         setState(() => _themeMode = theme);
         _syncFrameTheme();
       },

@@ -18,6 +18,7 @@ type manualSource struct {
 }
 
 type preferences struct {
+	NoPublicCDN bool              `json:"no_public_cdn,omitempty"`
 	Policy      nodePolicy        `json:"node_policy,omitempty"`
 	Public      []string          `json:"public_ids"`
 	AutoUpdate  bool              `json:"auto_update"`

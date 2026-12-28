@@ -139,74 +139,83 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                   ),
                 ],
               ),
-              if (windows != null)
+              if (windows != null || public.isNotEmpty)
                 Wrap(
                   spacing: 12,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    FilterChip(
-                      label: const Text('质量优先'),
-                      selected: _byScore,
-                      onSelected: (v) => setState(() => _byScore = v),
-                    ),
-                    DropdownButton<int>(
-                      underline: const SizedBox.shrink(),
-                      value: windows.nodePolicy.minutes,
-                      items: [
-                        for (final minutes in [10, 25, 40])
-                          DropdownMenuItem(
-                            value: minutes,
-                            child: Text('每 $minutes 分钟刷新'),
-                          ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          windows.updateNodePolicy(
-                            windows.nodePolicy.change(refresh: value),
-                          );
-                        }
-                      },
-                    ),
-                    if (failed.isNotEmpty &&
-                        controls is PreviewSubscriptionsController)
-                      TextButton(
-                        onPressed: () async {
-                          final accepted = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: Text(
-                                '停用连续失败 3 次及以上的 ${failed.length} 个来源？',
-                              ),
-                              content: Text(
-                                sources
-                                    .where((s) => failed.contains(s.id))
-                                    .map((s) => s.name)
-                                    .join('\n'),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx),
-                                  child: const Text('取消'),
-                                ),
-                                FilledButton(
-                                  onPressed: () => Navigator.pop(ctx, true),
-                                  child: const Text('停用'),
-                                ),
-                              ],
+                    if (public.isNotEmpty)
+                      FilterChip(
+                        label: const Text('公开源优先 CDN'),
+                        tooltip: '仅内置公开来源使用 jsDelivr。关闭后只请求 GitHub。',
+                        selected: controls.publicCdn,
+                        onSelected: controls.setPublicCdn,
+                      ),
+                    if (windows != null) ...[
+                      FilterChip(
+                        label: const Text('质量优先'),
+                        selected: _byScore,
+                        onSelected: (v) => setState(() => _byScore = v),
+                      ),
+                      DropdownButton<int>(
+                        underline: const SizedBox.shrink(),
+                        value: windows.nodePolicy.minutes,
+                        items: [
+                          for (final minutes in [10, 25, 40])
+                            DropdownMenuItem(
+                              value: minutes,
+                              child: Text('每 $minutes 分钟刷新'),
                             ),
-                          );
-                          if (accepted == true && mounted) {
-                            controls.disableBatch({
-                              for (final id in failed)
-                                if ((windows.sourceStatuses[id]?.failures ??
-                                        0) >=
-                                    3)
-                                  id,
-                            });
+                        ],
+                        onChanged: (value) {
+                          if (value != null) {
+                            windows.updateNodePolicy(
+                              windows.nodePolicy.change(refresh: value),
+                            );
                           }
                         },
-                        child: Text('停用异常来源 · ${failed.length}'),
                       ),
+                      if (failed.isNotEmpty &&
+                          controls is PreviewSubscriptionsController)
+                        TextButton(
+                          onPressed: () async {
+                            final accepted = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: Text(
+                                  '停用连续失败 3 次及以上的 ${failed.length} 个来源？',
+                                ),
+                                content: Text(
+                                  sources
+                                      .where((s) => failed.contains(s.id))
+                                      .map((s) => s.name)
+                                      .join('\n'),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text('取消'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('停用'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (accepted == true && mounted) {
+                              controls.disableBatch({
+                                for (final id in failed)
+                                  if ((windows.sourceStatuses[id]?.failures ??
+                                          0) >=
+                                      3)
+                                    id,
+                              });
+                            }
+                          },
+                          child: Text('停用异常来源 · ${failed.length}'),
+                        ),
+                    ],
                   ],
                 ),
               if (windows != null && running)

@@ -102,7 +102,8 @@ func inventoryOptions(src source, options subscription.FetchOptions) subscriptio
 
 func fetchInventory(ctx context.Context, src source, item sourceInventory, options subscription.FetchOptions) sourceInventory {
 	options = inventoryOptions(src, options)
-	nodes, validators, unchanged, err := subscription.RefreshRuntime(ctx, src.URL, options, item.validators)
+	options.NoCDN = src.NoCDN
+	nodes, validators, unchanged, err := subscription.RefreshSource(ctx, src.ID, src.URL, options, item.validators)
 	if err == nil {
 		if !unchanged {
 			item.nodes = subscription.MergeInventory(item.nodes, nodes)
@@ -209,7 +210,9 @@ func (a *adaptiveSession) changeSources(request command, now time.Time) {
 	clear(a.traffic)
 	a.pool.retain(request.Sources)
 	for _, src := range a.request.Sources {
-		if !slices.Contains(request.Sources, src) {
+		// Changing the delivery route cancels the old job but does not
+		// invalidate the original source or its last confirmed inventory.
+		if !slices.ContainsFunc(request.Sources, func(next source) bool { return next.ID == src.ID && next.URL == src.URL }) {
 			delete(a.inventory, src.ID)
 		}
 	}

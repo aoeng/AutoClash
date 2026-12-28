@@ -31,11 +31,13 @@ type FetchOptions struct {
 	Transport http.RoundTripper
 	// LookupHost is an optional SSRF-check hook. Defaults to the system
 	// resolver. Tests override it to avoid real DNS.
-	LookupHost  func(ctx context.Context, host string) ([]netip.Addr, error)
-	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
-	MaxBytes    int64
-	UserAgent   string
-	httpsOnly   bool
+	LookupHost     func(ctx context.Context, host string) ([]netip.Addr, error)
+	DialContext    func(ctx context.Context, network, address string) (net.Conn, error)
+	MaxBytes       int64
+	UserAgent      string
+	NoCDN          bool // Only affects built-in public sources.
+	githubContents bool
+	httpsOnly      bool
 }
 
 // Validators apply to the previously fetched final URL only.
@@ -132,6 +134,9 @@ func fetchContentWithValidators(ctx context.Context, rawURL string, options Fetc
 			if options.httpsOnly && req.URL.Scheme != "https" {
 				return ErrInvalidFetchURL
 			}
+			if options.githubContents {
+				selectRawContent(req)
+			}
 			setValidators(req, previous)
 			finalURL = req.URL.String()
 			return validateFetchDestination(ctx, req.URL, options.LookupHost)
@@ -141,6 +146,9 @@ func fetchContentWithValidators(ctx context.Context, rawURL string, options Fetc
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, Validators{}, false, ErrInvalidFetchURL
+	}
+	if options.githubContents {
+		selectRawContent(request)
 	}
 	setValidators(request, previous)
 	finalURL = request.URL.String()

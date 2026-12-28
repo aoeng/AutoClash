@@ -57,6 +57,11 @@ void main() {
     await pumpAtWindow(tester, SubscriptionsPage(controller: controller));
 
     expect(find.text('Pawdroid 免费节点'), findsOneWidget);
+    expect(controller.publicCdn, isTrue);
+    await tester.tap(find.text('公开源优先 CDN'));
+    await tester.pump();
+    expect(controller.publicCdn, isFalse);
+    expect(controller.sources.any((s) => s.enabled), isFalse);
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
 
     await tester.tap(find.byType(Switch).first);

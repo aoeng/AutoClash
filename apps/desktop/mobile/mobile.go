@@ -101,7 +101,7 @@ func start(fd int64, port int, home, request string, protector Protector) string
 	current = c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.refresh()
+	c.refresh(req.NoCDN)
 	return encode(c.state.Summary())
 }
 
@@ -190,7 +190,7 @@ func Command(request string) string {
 		if len(c.sources) == 0 {
 			return c.reject("请先启用订阅")
 		}
-		c.refresh()
+		c.refresh(req.NoCDN)
 	case "cancel":
 		if c.cancel != nil {
 			c.state.Inventory, c.state.Version = c.previous, rand.Text()
@@ -210,7 +210,7 @@ func (c *connection) reject(message string) string {
 	return encode(state.Summary())
 }
 
-func (c *connection) refresh() {
+func (c *connection) refresh(noCDN bool) {
 	if c.cancel != nil || len(c.sources) == 0 {
 		return
 	}
@@ -237,7 +237,9 @@ func (c *connection) refresh() {
 	history.Restore(c.history.Snapshot())
 	c.workers.Go(func() {
 		defer cancel()
-		batch := portable.Refresh(ctx, c.sources, c.network.fetchOptions(), previous, show)
+		options := c.network.fetchOptions()
+		options.NoCDN = noCDN
+		batch := portable.Refresh(ctx, c.sources, options, previous, show)
 		groups, outbounds, incomplete := batch.Groups, batch.Outbounds, batch.Incomplete
 		if ctx.Err() == nil {
 			show(batch.View)

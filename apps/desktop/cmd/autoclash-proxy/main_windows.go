@@ -35,8 +35,9 @@ const groupName = "AutoClash"
 const windowsProbeConcurrency = 48
 
 type source struct {
-	ID  string `json:"id"`
-	URL string `json:"url"`
+	NoCDN bool   `json:"no_cdn,omitempty"`
+	ID    string `json:"id"`
+	URL   string `json:"url"`
 }
 
 type domainRule struct {

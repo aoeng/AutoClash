@@ -31,6 +31,7 @@ type DomainRule struct {
 }
 
 type Command struct {
+	NoCDN   bool          `json:"no_cdn,omitempty"`
 	Offset  int           `json:"offset,omitempty"`
 	Version string        `json:"nodes_version,omitempty"`
 	Action  string        `json:"action"`
@@ -175,7 +176,7 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 					return
 				}
 				item := previous[src]
-				nodes, validators, unchanged, err := subscription.RefreshRuntime(ctx, src.URL, options, item.validators)
+				nodes, validators, unchanged, err := subscription.RefreshSource(ctx, src.ID, src.URL, options, item.validators)
 				if err == nil {
 					if !unchanged {
 						item.nodes = subscription.MergeInventory(item.nodes, nodes)

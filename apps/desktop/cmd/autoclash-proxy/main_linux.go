@@ -362,7 +362,7 @@ func serve(parent context.Context, conn net.Conn) {
 				emit(state{State: "connecting", Message: "正在刷新订阅"})
 				show := newPreview()
 				go func(results chan<- *connection) {
-					results <- prepare(job, request.Sources, rules, show)
+					results <- prepare(job, request.Sources, rules, request.NoCDN, show)
 				}(pending)
 			case "initialize", "cancel":
 				if active == nil {
@@ -379,7 +379,9 @@ func serve(parent context.Context, conn net.Conn) {
 					refresh = results
 					active.current.Measuring = true
 					show, sources, feeds := newPreview(), active.sources, active.feeds
-					go func() { results <- portable.Refresh(job, sources, subscription.FetchOptions{}, feeds, show) }()
+					go func() {
+						results <- portable.Refresh(job, sources, subscription.FetchOptions{NoCDN: request.NoCDN}, feeds, show)
+					}()
 				}
 				emit(active.current)
 			case "select", "auto":

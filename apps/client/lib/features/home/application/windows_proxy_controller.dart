@@ -89,6 +89,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   }) {
     _confirmed = _capture();
     _activeSources = _sourceMap();
+    _publicCdn = subscriptions.publicCdn;
     rules.addListener(_rulesChanged);
     subscriptions.addListener(_sourcesChanged);
     _idleSyncTimer = Timer.periodic(
@@ -167,6 +168,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   String _gameRegion;
   String get gameRegion => _gameRegion;
   late Map<String, String> _activeSources;
+  late bool _publicCdn;
   Map<String, SourceSyncStatus> _sourceStatuses = const {};
   Map<String, SourceSyncStatus> get sourceStatuses => _sourceStatuses;
 
@@ -446,9 +448,14 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
 
   bool get cancelingMeasurement => _cancelMeasurement;
 
-  List<Map<String, String>> _enabledSources() => [
+  List<Map<String, Object>> _enabledSources() => [
     for (final source in subscriptions.sources)
-      if (source.enabled) {'id': source.id, 'url': source.subscriptionUrl},
+      if (source.enabled)
+        {
+          'id': source.id,
+          'url': source.subscriptionUrl,
+          if (!source.isManual && !subscriptions.publicCdn) 'no_cdn': true,
+        },
   ];
 
   void initializeNodes() {
@@ -557,7 +564,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   }
 
   Future<void> _runMeasurement(
-    List<Map<String, String>> sources, {
+    List<Map<String, Object>> sources, {
     bool idle = false,
     bool warmup = false,
   }) async {
@@ -1145,7 +1152,13 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   int _sourceVersion = 0;
   void _sourcesChanged() {
     final enabled = _sourceMap();
-    if (mapEquals(enabled, _activeSources)) return;
+    final deliveryChanged = _publicCdn != subscriptions.publicCdn;
+    _publicCdn = subscriptions.publicCdn;
+    if (mapEquals(enabled, _activeSources) &&
+        (!deliveryChanged ||
+            !subscriptions.sources.any((s) => !s.isManual && s.enabled))) {
+      return;
+    }
     final keep = enabled.keys
         .where((id) => enabled[id] == _activeSources[id])
         .toSet();

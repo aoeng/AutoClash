@@ -57,12 +57,12 @@ func (p *engineProbe) Probe(ctx context.Context, node subscription.Node) probe.O
 	return probe.Outcome{Succeeded: true, LatencyMillis: delay}
 }
 
-func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rule, show func(portable.View)) *connection {
+func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rule, noCDN bool, show func(portable.View)) *connection {
 	network := networkID()
 	if network == "" {
 		return nil
 	}
-	batch := portable.Refresh(ctx, sources, subscription.FetchOptions{}, nil, show)
+	batch := portable.Refresh(ctx, sources, subscription.FetchOptions{NoCDN: noCDN}, nil, show)
 	groups, outbounds, incomplete := batch.Groups, batch.Outbounds, batch.Incomplete
 	if ctx.Err() != nil || network != networkID() {
 		return nil
