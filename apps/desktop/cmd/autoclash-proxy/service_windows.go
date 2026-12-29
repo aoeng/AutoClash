@@ -26,6 +26,7 @@ const servicePipe = `\\.\pipe\AutoClash.Tun.v1`
 const pipeClientAccess = windows.GENERIC_READ | windows.FILE_WRITE_DATA
 
 type powerKey struct{}
+type wakeKey struct{}
 
 func resumeGeneration(ctx context.Context) uint64 {
 	if power, ok := ctx.Value(powerKey{}).(*atomic.Uint64); ok {
@@ -79,6 +80,8 @@ func (s tunService) Execute(_ []string, requests <-chan svc.ChangeRequest, statu
 	defer cancel()
 	var power atomic.Uint64
 	ctx = context.WithValue(ctx, powerKey{}, &power)
+	wake := make(chan struct{}, 1)
+	ctx = context.WithValue(ctx, wakeKey{}, (<-chan struct{})(wake))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -94,6 +97,10 @@ func (s tunService) Execute(_ []string, requests <-chan svc.ChangeRequest, statu
 			if ok && request.Cmd == svc.PowerEvent {
 				if isResumeEvent(request.EventType) {
 					power.Add(1)
+					select {
+					case wake <- struct{}{}:
+					default:
+					}
 				}
 				continue
 			}

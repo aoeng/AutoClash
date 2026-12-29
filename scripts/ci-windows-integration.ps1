@@ -96,7 +96,8 @@ try {
         Invoke-CheckedTests './cmd/autoclash-proxy' @(
             'TestFirstScanDropsUnfinishedProbes','TestFirstScanBudgetAndCachedBypass','TestRecoveryBridge',
             'TestFastRecoveryRequiresVerifiedAlternative','TestBackgroundChallengerRespectsManualSelectionAndHold',
-            'TestWaitForStableRouteAndCancel','TestResumeInvalidatesPreviousSession','TestRuleRollbackRequiresConfirmation'
+            'TestWaitForStableRouteAndCancel','TestResumeInvalidatesPreviousSession','TestRuleRollbackRequiresConfirmation',
+            'TestWakeInvalidatesPendingMeasurements'
         )
     }
     Invoke-Scenario 'Quick cache recovery, pending DNS and zero-route rescue' {
@@ -317,6 +318,10 @@ try {
                 $metrics["${name}_steady_delta_$key"] = [math]::Round($difference, 2)
             }
         }
+    }
+    Invoke-Scenario 'Wake on the same uplink with active Wintun, DNS and final release' {
+        $env:AUTOCLASH_SMOKE_ENGINE = Join-Path $install 'mihomo.exe'
+        Invoke-CheckedTests './cmd/autoclash-proxy' @('TestHostedSameUplinkWake')
     }
 } finally {
     $env:AUTOCLASH_SMOKE_TUN = ''

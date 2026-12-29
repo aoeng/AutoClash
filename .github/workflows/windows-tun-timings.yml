@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        first_use_ms: [0, 160, 4000]
+        mode: [raw, session, after, reuse, control]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -32,7 +32,7 @@ jobs:
         working-directory: apps/desktop
         env:
           AUTOCLASH_RUNNER: ${{ runner.environment }}
-          AUTOCLASH_FIRST_USE_MS: '${{ matrix.first_use_ms }}'
+          AUTOCLASH_TEST_MODE: '${{ matrix.mode }}'
           AUTOCLASH_TIMING_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
         run: |
           if (Get-Process autoclash,mihomo,autoclash-proxy -ErrorAction SilentlyContinue) { throw 'Existing client' }

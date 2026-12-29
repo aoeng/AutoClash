@@ -236,6 +236,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	routeCheck := ticker.C
+	wake, _ := ctx.Value(wakeKey{}).(<-chan struct{})
 	recoveryFailure := "无法恢复原 Windows 代理设置"
 	engineStopped := "代理内核退出，已恢复原代理设置"
 	if tun {
@@ -329,6 +330,26 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 		adaptive.start(ctx, binary, idle, history, current, now)
 		backgroundUpdates, backgroundReady = adaptive.changes, adaptive.ready
 	}
+	resumeActive := func() {
+		next := resumeGeneration(ctx)
+		if !tun || active == nil || generation == next {
+			return
+		}
+		if !adaptive.resumeTunnel(ctx, active, current, next) || next != resumeGeneration(ctx) {
+			recoverAfter("resume")
+			return
+		}
+		generation = next
+		backgroundUpdates, backgroundReady = nil, nil
+		now := time.Now()
+		if current.Background != nil && current.Background.Stage != "done" {
+			report := adaptive.measurement(adaptive.plan, now, "done", "")
+			current.Background = &report
+		}
+		emit(current)
+		adaptive.scheduleSources(ctx, now)
+		startBackground(now, false)
+	}
 	stopUnconfirmed := func() {
 		message := "节点配置无法确认，请重新连接"
 		if stop() != nil {
@@ -374,6 +395,8 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 		select {
 		case <-ctx.Done():
 			return
+		case <-wake:
+			resumeActive()
 		case group, ok := <-dialFailures:
 			if !ok {
 				active.ProxyFailures = nil
@@ -410,7 +433,11 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 			if !adaptive.pool.accept(result) {
 				continue
 			}
-			if generation != resumeGeneration(ctx) || networkID() != adaptive.network || !adaptive.path.valid() {
+			if tun && generation != resumeGeneration(ctx) {
+				resumeActive()
+				continue
+			}
+			if networkID() != adaptive.network || !adaptive.path.valid() {
 				recoverAfter("network")
 				continue
 			}
@@ -424,7 +451,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 			}
 		case <-routeCheck:
 			if active != nil && tun && generation != resumeGeneration(ctx) {
-				recoverAfter("resume")
+				resumeActive()
 			} else if active != nil && (tun && !active.TunnelHealthy() || adaptive != nil && networkID() != adaptive.network) {
 				recoverAfter("network")
 			} else if adaptive != nil {
@@ -494,7 +521,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				adaptive.next = now.Add(45 * time.Second)
 			}
 			if generation != resumeGeneration(ctx) {
-				recoverAfter("resume")
+				resumeActive()
 				continue
 			}
 			if networkID() != adaptive.network || !adaptive.path.valid() {
