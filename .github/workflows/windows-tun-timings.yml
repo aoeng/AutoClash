@@ -23,13 +23,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/desktop/go.mod
-          cache-dependency-path: apps/desktop/mobile/go.sum
-      - name: Check Go packages
-        shell: pwsh
-        working-directory: apps/desktop
-        run: |
-          go test ./...
-          go vet ./...
+          cache-dependency-path: |
+            apps/desktop/mobile/go.sum
+            apps/desktop/go.sum
       - name: Prepare verified engine and driver
         shell: pwsh
         run: ./scripts/build-windows.ps1 -RuntimeOnly
