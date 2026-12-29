@@ -43,8 +43,11 @@ try {
         Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $notices ((Split-Path -Leaf $dir) + '.txt'))
     }
 } finally { Pop-Location }
+$revision = if ($env:GITHUB_SHA -match '^[a-fA-F0-9]{40}$') { $env:GITHUB_SHA } else { 'main' }
 Set-Content -LiteralPath (Join-Path $notices 'Sources.txt') -Value @(
-    'Mihomo v1.19.34: https://github.com/MetaCubeX/mihomo/tree/v1.19.34',
+    'Mihomo v1.19.34-autoclash.1 (modified by AutoClash): https://github.com/MetaCubeX/mihomo/tree/v1.19.34',
+    'sing-tun: https://github.com/MetaCubeX/sing-tun/tree/v0.4.29',
+    "Windows source changes and build recipe: https://github.com/aoeng/AutoClash/tree/$revision/scripts",
     'Wintun 0.14.1: https://www.wintun.net/',
     'Flutter and Dart dependency notices: data/flutter_assets/NOTICES.Z (gzip)'
 )

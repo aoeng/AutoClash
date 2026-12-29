@@ -538,7 +538,7 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 		if options.upkeep {
 			candidates = upkeepCapabilities(outcome, health, priority, time.Now())
 		}
-		capabilityResults = measureCapabilities(ctx, engine, candidates, idle, emit, capabilitySchedule{active: priority, health: health, heavy: heavyAllowed})
+		capabilityResults = measureCapabilities(ctx, engine, candidates, idle, emit, capabilitySchedule{active: priority, health: health, heavy: heavyAllowed, outbounds: available})
 	}
 	result.observed = capabilityResults
 	for i, candidate := range outcome.Candidates {

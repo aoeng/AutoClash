@@ -35,6 +35,10 @@ try {
     $src = $src.Replace("adapter.StartSession(0x800000)`n`tif err != nil {", "adapter.StartSession(0x800000)`n`tif err != nil {`n`t`tadapter.Close()")
     $src = $src.Replace("session.End()`n`t`tadapter.Close()", "nativeTun.Close()")
     $src = $src.Replace("t.session.End()", "t.session.End()`n`t`tt.releaseLease()")
+    # A later successful route must not mask an earlier failure.
+    $route = 'err = luid.AddRoute(routeRange, gateway6, 0)' + "`n`t`t`t}"
+    $src = $src.Replace($route, "$route`n`t`t`tif err != nil { return err }")
+    if (!$src.Contains('autoClashAdapter(options.Name)') -or !$src.Contains('t.releaseLease()')) { throw 'Adapter patch failed' }
     [IO.File]::WriteAllText($file, $src)
     $file = Join-Path $copy 'internal/wintun/wintun_windows.go'
     $src = Read-PinnedFile $file 'BB0CE825686014FA8314AC111FC483406593A231AE7A4F05153802051DF815B0'
@@ -46,7 +50,7 @@ try {
     Copy-Item -LiteralPath $mihomo -Destination $source -Recurse
     (Get-Item -LiteralPath "$source/go.mod").IsReadOnly = $false
     go -C $source mod edit "-replace=github.com/metacubex/sing-tun=../sing-tun"
-    go -C $source build -mod=readonly -tags with_gvisor -trimpath -ldflags '-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v1.19.34' -o $OutputFile .
+    go -C $source build -mod=readonly -tags with_gvisor -trimpath -ldflags '-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v1.19.34-autoclash.1' -o $OutputFile .
 } finally {
     $env:CGO_ENABLED = $oldCgo
     Pop-Location

@@ -15,7 +15,7 @@ jobs:
   sample:
     if: inputs.public && github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,7 +23,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/desktop/go.mod
-          cache: false
+          cache-dependency-path: |
+            apps/desktop/mobile/go.sum
+            apps/desktop/go.sum
       - name: Prepare verified standalone engine
         shell: pwsh
         run: ./scripts/build-windows.ps1 -RuntimeOnly
@@ -31,17 +33,19 @@ jobs:
         shell: pwsh
         working-directory: apps/desktop
         env:
+          AUTOCLASH_RUNNER: ${{ runner.environment }}
+          AUTOCLASH_SMOKE_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
           AUTOCLASH_SAMPLE_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
         run: |
-          $result = @(& go test -v -count=1 -timeout=4m -run '^TestCloudPublicNodeSample$' ./cmd/autoclash-proxy 2>&1)
+          $result = @(& go test -v -count=1 -timeout=4m -run '^(TestCloudPublicNodeSample|TestProbeSTUNControl)$' ./cmd/autoclash-proxy 2>&1)
           $code = $LASTEXITCODE
           $metrics = [ordered]@{}
           foreach ($line in $result) {
-            if ($line -match 'metric ([a-z_]+) ([0-9]+)$') {
+            if ($line -match 'metric ([a-z0-9_]+) ([0-9]+)$') {
               $metrics[$Matches[1]] = [long]$Matches[2]
               Write-Host $Matches[0]
             }
-            if ($line -match '(live_nodes_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
+            if ($line -match '((?:live_nodes|stun_fixture)_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
           }
           $metrics | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP/public.json"
           @(
@@ -50,7 +54,7 @@ jobs:
             '| --- | ---: |'
             foreach ($key in $metrics.Keys) { "| $key | $($metrics[$key]) |" }
           ) | Add-Content $env:GITHUB_STEP_SUMMARY
-          if ($code -or !($result -match '^--- PASS: TestCloudPublicNodeSample ')) { throw 'Sample unavailable. See aggregate results.' }
+          if ($code -or !($result -match '^--- PASS: TestCloudPublicNodeSample ') -or !($result -match '^--- PASS: TestProbeSTUNControl ')) { throw 'Sample unavailable. See aggregate results.' }
       - if: always()
         uses: actions/upload-artifact@v4
         with:

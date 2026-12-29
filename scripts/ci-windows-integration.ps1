@@ -202,7 +202,10 @@ try {
         Invoke-CheckedTests './cmd/autoclash-proxy' @('TestMihomoRoutingSmoke')
     }
     Invoke-Scenario 'Game UDP selector, delayed datagrams, jitter, loss, outage and recovery' {
-        Invoke-CheckedTests './cmd/autoclash-proxy' @('TestGameUDPWeakLink','TestGameGroupRequiresRecentStableUDP')
+        Invoke-CheckedTests './cmd/autoclash-proxy' @(
+            'TestGameUDPWeakLink','TestGameGroupRequiresRecentStableUDP','TestProbeSTUNControl',
+            'TestUDPShortlistPrioritiesAndBudget','TestValidSTUNResponseFramingAndIdentity','TestExchangeSTUNDiscardsUnrelatedReplies'
+        )
     }
     Invoke-Scenario 'Windows system proxy, HTTPS, stop and engine crash' {
         Invoke-CheckedTests './cmd/autoclash-proxy' @('TestWindowsSystemProxySmoke')

@@ -26,7 +26,7 @@ import (
 	"autoclash/apps/desktop/internal/routing"
 )
 
-const WindowsEngineVersion = "v1.19.34"
+const WindowsEngineVersion = "v1.19.34-autoclash.1"
 
 // Process owns one Mihomo child and its private control endpoint.
 type Process struct {

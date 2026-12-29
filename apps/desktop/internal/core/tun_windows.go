@@ -117,7 +117,12 @@ func (p *Process) closeTunnel(standby bool) error {
 		p.adapter = nil
 		return nil
 	}
-	p.adapter.destroy()
+	if p.adapter != nil {
+		if !p.adapter.destroy() {
+			return errAdapterStillPresent
+		}
+		return nil
+	}
 	// Windows sometimes removes the adapter asynchronously after the last
 	// Wintun handle closes.
 	for range 50 {

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        first_use_ms: [160]
+        first_use_ms: [0, 160, 4000]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -29,9 +29,6 @@ jobs:
       - name: Prepare verified engine and driver
         shell: pwsh
         run: ./scripts/build-windows.ps1 -RuntimeOnly
-      - name: Prepare experimental engine
-        shell: pwsh
-        run: ./scripts/build-windows-engine.ps1 -OutputFile artifacts/windows/runtime/mihomo.exe
       - name: Compare consecutive tunnel lifecycles
         shell: pwsh
         working-directory: apps/desktop
@@ -51,5 +48,4 @@ jobs:
             if ($line -match '(reconnect_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
             if ($line -match 'enable failed|DNS failed|launch failed|disable failed') { Write-Host 'Tunnel validation failed' }
           }
-          if ($result -match "undefined:|cannot use|imported and not used") { $result | Select-Object -First 8 }
           if ($code -or !($result -match '^--- PASS: TestHostedReconnectTimings ')) { throw 'Incomplete timing run' }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +39,8 @@ type adapterLease struct {
 	generation   uint64
 	ipv4, ipv6   uint32
 	expires      time.Time
+	initialDNS   []netip.Addr
+	linkLocal    netip.Addr
 }
 
 // WithTunnelStandby is for the installed service with a trusted engine
@@ -50,12 +54,14 @@ func WithTunnelStandby(ctx context.Context, network func() (string, uint64)) (co
 	}
 }
 
-func (s *tunnelStandby) drop() {
-	if s.idle != nil {
-		s.timer.Stop()
-		s.idle.destroy()
-		s.idle = nil
+func (s *tunnelStandby) drop() bool {
+	if s.idle == nil {
+		return true
 	}
+	s.timer.Stop()
+	a := s.idle
+	s.idle = nil
+	return a.destroy()
 }
 
 func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
@@ -67,7 +73,9 @@ func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
 			s.idle = nil
 			return a, nil
 		}
-		s.drop()
+		if !s.drop() {
+			return nil, errAdapterStillPresent
+		}
 	}
 	// Never open, change or destroy a device that we didn't create.
 	interfaces, err := net.Interfaces()
@@ -106,14 +114,33 @@ func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
 		a.destroy()
 		return nil, errors.New("invalid Wintun identity")
 	}
+	// Windows supplies link-local IPv6 and may report site-local DNS
+	// placeholders even before the very first Wintun session.
+	if a.checkInterface(true) != "" || !a.checkAddresses(true) {
+		a.destroy()
+		return nil, errors.New("unexpected initial Wintun state")
+	}
 	return a, nil
 }
 
-func (a *adapterLease) destroy() {
-	if a != nil && a.handle != 0 {
-		a.closeAdapter.Call(a.handle)
-		a.handle = 0
+var errAdapterStillPresent = errors.New("TUN adapter removal not confirmed")
+
+func (a *adapterLease) destroy() bool {
+	if a == nil || a.handle == 0 {
+		return true
 	}
+	a.closeAdapter.Call(a.handle)
+	a.handle = 0
+	// Closing the creating handle has no return value. Windows may finish
+	// removing the interface asynchronously, even after it reports down.
+	until := time.Now().Add(4 * time.Second)
+	for a.luid != 0 && time.Now().Before(until) {
+		if a.checkInterface(false) == "missing" {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
 }
 
 func (a *adapterLease) park() bool {
@@ -150,18 +177,11 @@ func (a *adapterLease) clean() string {
 	if v4, v6 := preferredInterfaces(); v4 == 0 || v4 != a.ipv4 || v6 != a.ipv6 {
 		return "uplink"
 	}
-	if reason := a.checkInterface(); reason != "" {
+	if reason := a.checkInterface(false); reason != "" {
 		return reason
 	}
-	var ips *windows.MibUnicastIpAddressTable
-	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &ips) != nil {
-		return "ip_table"
-	}
-	defer windows.FreeMibTable(unsafe.Pointer(ips))
-	for _, row := range unsafe.Slice(&ips.Table[0], ips.NumEntries) {
-		if row.InterfaceLuid == a.luid {
-			return "ip"
-		}
+	if !a.checkAddresses(false) {
+		return "ip"
 	}
 	var routes *windows.MibIpForwardTable2
 	if windows.GetIpForwardTable2(windows.AF_UNSPEC, &routes) != nil {
@@ -176,7 +196,30 @@ func (a *adapterLease) clean() string {
 	return ""
 }
 
-func (a *adapterLease) checkInterface() string {
+func (a *adapterLease) checkAddresses(initial bool) bool {
+	var ips *windows.MibUnicastIpAddressTable
+	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &ips) != nil {
+		return false
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(ips))
+	for _, row := range unsafe.Slice(&ips.Table[0], ips.NumEntries) {
+		if row.InterfaceLuid != a.luid {
+			continue
+		}
+		ip := netip.AddrFrom16(row.Address.Addr)
+		if row.Address.Family != windows.AF_INET6 || row.PrefixOrigin != 2 || !ip.IsLinkLocalUnicast() {
+			return false
+		}
+		if initial {
+			a.linkLocal = ip
+		} else if ip != a.linkLocal {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *adapterLease) checkInterface(initial bool) string {
 	size := uint32(16 << 10)
 	for range 3 {
 		buffer := make([]byte, size)
@@ -198,12 +241,22 @@ func (a *adapterLease) checkInterface() string {
 			if nic.OperStatus != windows.IfOperStatusDown {
 				return "online"
 			}
-			if nic.FirstDnsServerAddress != nil {
+			var dns []netip.Addr
+			for n := nic.FirstDnsServerAddress; n != nil; n = n.Next {
+				ip, ok := netip.AddrFromSlice(n.Address.IP())
+				if !ok || !ip.Is6() || !netip.MustParsePrefix("fec0::/10").Contains(ip) {
+					return "dns"
+				}
+				dns = append(dns, ip)
+			}
+			if initial {
+				a.initialDNS = dns
+			} else if !slices.Equal(a.initialDNS, dns) {
 				return "dns"
 			}
 			return ""
 		}
-		break
+		return "missing"
 	}
-	return "missing"
+	return "interface_table"
 }
