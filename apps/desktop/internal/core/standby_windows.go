@@ -255,8 +255,23 @@ func (a *adapterLease) clean() string {
 	return ""
 }
 
-// Windows can regenerate its own IPv6 link-local address on every session.
-// Check both origins rather than allowing arbitrary link-local addresses.
+// Windows may add an IPv4 link-local address after the session has been
+// down for several seconds. Accept only OS-generated link-local addresses,
+// never a manually assigned address even if it uses the same prefix.
+func automaticLinkLocal(row *windows.MibUnicastIpAddressRow) bool {
+	if row.PrefixOrigin != windows.IpPrefixOriginWellKnown || row.SuffixOrigin != windows.IpSuffixOriginLinkLayerAddress {
+		return false
+	}
+	switch row.Address.Family {
+	case windows.AF_INET:
+		v4 := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address))
+		return row.OnLinkPrefixLength == 16 && netip.AddrFrom4(v4.Addr).IsLinkLocalUnicast()
+	case windows.AF_INET6:
+		return netip.AddrFrom16(row.Address.Addr).IsLinkLocalUnicast()
+	}
+	return false
+}
+
 func (a *adapterLease) checkAddresses() string {
 	var ips *windows.MibUnicastIpAddressTable
 	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &ips) != nil {
@@ -267,15 +282,8 @@ func (a *adapterLease) checkAddresses() string {
 		if row.InterfaceLuid != a.luid {
 			continue
 		}
-		if row.Address.Family == windows.AF_INET {
-			return "ipv4"
-		}
-		ip := netip.AddrFrom16(row.Address.Addr)
-		if row.Address.Family != windows.AF_INET6 || !ip.IsLinkLocalUnicast() {
-			return "ipv6_configured"
-		}
-		if row.PrefixOrigin != windows.IpPrefixOriginWellKnown || row.SuffixOrigin != windows.IpSuffixOriginLinkLayerAddress {
-			return "ipv6_origin"
+		if !automaticLinkLocal(&row) {
+			return "configured_ip"
 		}
 	}
 	return ""

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       long_idle:
-        description: Also wait 1, 10 and 30 real minutes before reconnecting
+        description: Add 10 and 30 minute runs to the one-minute idle check
         type: boolean
         default: true
   push:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.long_idle && '["0","160","4000","fresh","rapid","idle1","idle10","idle30"]' || '["0","160","4000","fresh","rapid"]') }}
+        scenario: ${{ fromJSON(inputs.long_idle && '["0","160","4000","fresh","rapid","idle1","idle10","idle30"]' || '["0","160","4000","fresh","rapid","idle1"]') }}
     runs-on: windows-latest
     timeout-minutes: ${{ startsWith(matrix.scenario, 'idle') && 50 || 20 }}
     steps:
