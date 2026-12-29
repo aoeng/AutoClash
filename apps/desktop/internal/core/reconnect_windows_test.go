@@ -1,8 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net"
+	"net/http"
 	"path/filepath"
 	"unsafe"
 
@@ -47,11 +50,43 @@ func TestHostedReconnectTimings(t *testing.T) {
 		if handle == 0 {
 			t.Fatal("prepare failed", err)
 		}
+		session, _, _ := dll.NewProc("WintunStartSession").Call(handle, 0x800000)
+		if session == 0 {
+			dll.NewProc("WintunCloseAdapter").Call(handle)
+			t.Fatal("driver session failed")
+		}
+		time.Sleep(250 * time.Millisecond)
+		dll.NewProc("WintunEndSession").Call(session)
 		dll.NewProc("WintunCloseAdapter").Call(handle)
 		t.Logf("timing cold preparation_ms=%d", time.Since(start).Milliseconds())
 		if first != "preparefast_dns" {
 			time.Sleep(5 * time.Second)
 		}
+	}
+	if strings.HasPrefix(first, "noroute") {
+		cfg := Config{Grouped: true, TunnelDevice: a}
+		p, err := Launch(t.Context(), path, dir, cfg)
+		if err != nil {
+			t.Fatal("failed to start test controller")
+		}
+		data, _ := Generate(p.config)
+		data = bytes.Replace(data, []byte("tun:\n    enable: false"), []byte("tun:\n    enable: true\n    dns-mode: disabled"), 1)
+		payload, _ := json.Marshal(map[string]string{"payload": string(data)})
+		err = p.Client.request(t.Context(), http.MethodPut, "/configs", payload, nil)
+		if err != nil || TunnelReady() {
+			p.Close()
+			t.Fatal("preflight failed")
+		}
+		nic, e := net.InterfaceByName(a)
+		if e != nil || nic.Flags&net.FlagUp == 0 {
+			p.Close()
+			t.Fatal("inactive adapter")
+		}
+		time.Sleep(250 * time.Millisecond)
+		if p.CloseTunnel() != nil {
+			t.Fatal("cleanup failed")
+		}
+		time.Sleep(4 * time.Second)
 	}
 	var previous string
 	for i, name := range devices {
@@ -77,6 +112,16 @@ func TestHostedReconnectTimings(t *testing.T) {
 			}
 			launched := time.Now()
 			toggle := p.SetTunnel
+			if strings.HasPrefix(first, "nodns") {
+				toggle = func(ctx context.Context, enabled bool) error {
+					cfg := p.config
+					cfg.DisableTUN = !enabled
+					data, _ := Generate(cfg)
+					data = bytes.Replace(data, []byte("tun:\n"), []byte("tun:\n    dns-mode: disabled\n"), 1)
+					payload, _ := json.Marshal(map[string]string{"payload": string(data)})
+					return p.Client.request(ctx, http.MethodPut, "/configs", payload, nil)
+				}
+			}
 			defer func() {
 				stop := time.Now()
 				if toggle(ctx, false) != nil {

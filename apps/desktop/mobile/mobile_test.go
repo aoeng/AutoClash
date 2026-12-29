@@ -110,6 +110,27 @@ func TestEarlyExitRespectsSession(t *testing.T) {
 	}
 }
 
+func TestApplyReviewRestoresVerifiedMobileOutlet(t *testing.T) {
+	log.SetLevel(log.SILENT)
+	C.SetHomeDir(t.TempDir())
+	defer tunnel.UpdateProxies(nil, nil)
+	fields := map[string]map[string]any{
+		"a": {"type": "http", "server": "example.org", "port": 8443},
+		"b": {"type": "http", "server": "example.org", "port": 8444},
+	}
+	direct := portable.State{State: "direct", Tunnel: true}
+	nodes := []selection.Candidate{{ID: "a", ProbeSucceeded: true}, {ID: "b", ProbeSucceeded: true}}
+	next := portable.State{State: "running", Tunnel: true, Nodes: nodes, Node: &nodes[0]}
+	if applyReview(direct, next, nil) || !applyReview(direct, next, fields) {
+		t.Fatal("rescue did not require a complete verified configuration")
+	}
+	backup := next
+	backup.Node = &nodes[1]
+	if !applyReview(next, backup, fields) || !applyReview(backup, direct, fields) {
+		t.Fatal("selector could not move to standby or direct")
+	}
+}
+
 func TestSelectionAndCancellation(t *testing.T) {
 	log.SetLevel(log.SILENT)
 	C.SetHomeDir(t.TempDir())

@@ -42,7 +42,7 @@ func Selection(previous State, result session.Outcome) State {
 	next.State = "running"
 	next.Node = &result.Selected
 	for _, n := range result.Candidates {
-		if !n.ProbeSucceeded || n.NetworkID != result.Selected.NetworkID || n.RoundID != result.Selected.RoundID {
+		if !eligible(n, result.Selected.NetworkID, result.Selected.RoundID) {
 			continue
 		}
 		next.Nodes = append(next.Nodes, n)
@@ -51,14 +51,6 @@ func Selection(previous State, result session.Outcome) State {
 			next.Manual = true
 		}
 	}
-	slices.SortStableFunc(next.Nodes, func(a, b selection.Candidate) int {
-		if a.RecentSuccessRate > b.RecentSuccessRate {
-			return -1
-		}
-		if a.RecentSuccessRate < b.RecentSuccessRate {
-			return 1
-		}
-		return a.LatencyMillis - b.LatencyMillis
-	})
+	slices.SortStableFunc(next.Nodes, compareRank)
 	return next
 }

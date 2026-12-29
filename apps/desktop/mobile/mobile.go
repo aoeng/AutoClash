@@ -26,18 +26,22 @@ var lifecycle sync.Mutex
 var current *connection
 
 type connection struct {
-	mu        sync.Mutex
-	workers   sync.WaitGroup
-	network   *network
-	networkID string
-	sources   []portable.Source
-	feeds     portable.Feeds
-	previous  []selection.Candidate
-	history   *probe.History
-	state     portable.State
-	best      string
-	round     string
-	cancel    context.CancelFunc
+	mu           sync.Mutex
+	workers      sync.WaitGroup
+	network      *network
+	networkID    string
+	sources      []portable.Source
+	feeds        portable.Feeds
+	previous     []selection.Candidate
+	history      *probe.History
+	state        portable.State
+	best         string
+	round        string
+	cancel       context.CancelFunc
+	monitor      *portable.Monitor
+	fields       map[string]map[string]any
+	stopMonitor  context.CancelFunc
+	cancelReview context.CancelFunc
 }
 
 const wireLimit = 1 << 20
@@ -101,6 +105,11 @@ func start(fd int64, port int, home, request string, protector Protector) string
 	current = c
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(req.Sources) > 0 && (runtime.GOOS == "android" || runtime.GOOS == "darwin") {
+		ctx, cancel := context.WithCancel(context.Background())
+		c.stopMonitor = cancel
+		c.workers.Go(func() { c.monitorLoop(ctx) })
+	}
 	c.refresh(req.NoCDN, false)
 	return encode(c.state.Summary())
 }
@@ -135,6 +144,9 @@ func stopLocked() {
 	c := current
 	current = nil
 	c.mu.Lock()
+	if c.stopMonitor != nil {
+		c.stopMonitor()
+	}
 	c.invalidate()
 	c.mu.Unlock()
 	activeNetwork.Store(nil)
@@ -176,6 +188,9 @@ func Command(request string) string {
 			return c.reject("规则无效，仍在使用上一次配置")
 		}
 	case "select", "auto":
+		if c.cancelReview != nil {
+			c.cancelReview()
+		}
 		id := c.best
 		if req.Action == "select" {
 			id = req.NodeID
@@ -214,6 +229,9 @@ func (c *connection) refresh(noCDN, manual bool) {
 	if c.cancel != nil || len(c.sources) == 0 {
 		return
 	}
+	if c.cancelReview != nil {
+		c.cancelReview()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	c.cancel = cancel
 	round := rand.Text()
@@ -240,7 +258,22 @@ func (c *connection) refresh(noCDN, manual bool) {
 		defer cancel()
 		options := c.network.fetchOptions()
 		options.NoCDN = noCDN
-		batch := portable.Refresh(ctx, c.sources, options, previous, show)
+		early, stopEarly := context.WithCancel(ctx)
+		var preview sync.WaitGroup
+		var warm func(portable.RefreshResult)
+		if !manual && c.stopMonitor != nil {
+			warm = func(batch portable.RefreshResult) {
+				preview.Go(func() { c.preview(early, round, batch) })
+			}
+		}
+		batch := portable.RefreshStaged(ctx, c.sources, options, previous, show, warm)
+		stopEarly()
+		preview.Wait()
+		c.mu.Lock()
+		if c.state.Node != nil {
+			plan.Priority = c.state.Node.ID
+		}
+		c.mu.Unlock()
 		groups, outbounds, incomplete := batch.Groups, batch.Outbounds, batch.Incomplete
 		if ctx.Err() == nil {
 			show(batch.View)
@@ -271,8 +304,28 @@ func (c *connection) refresh(noCDN, manual bool) {
 		c.finishRound(ctx, err, result, history, outbounds, incomplete)
 		if c.history == history {
 			c.state.ApplyReport(report)
+			c.monitor = portable.NewMonitor(c.networkID, groups, c.state, time.Now())
+			c.fields = fields
 		}
 	})
+}
+
+// The preview can run while another subscription or DNS request is pending.
+// It owns no shared history and cannot overwrite a later full scan.
+func (c *connection) preview(ctx context.Context, round string, batch portable.RefreshResult) {
+	fields := make(map[string]map[string]any, len(batch.Outbounds))
+	for _, item := range batch.Outbounds {
+		fields[item.Name] = item.Fields
+	}
+	history := probe.NewHistory(1)
+	first := &portable.FirstVerified{Network: c.networkID, Round: round,
+		Prober: portable.WithProbeHints(httpsProbe{fields: fields}, history, c.networkID, true),
+		Ready: func(n selection.Candidate) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.acceptFirst(ctx, n, fields[n.ID])
+		}}
+	_, _ = session.Run(ctx, batch.Groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6, FirstSuccessWindow: 100 * time.Millisecond}, history, first)
 }
 
 // Called with c.mu held. Never replace an existing exit during a refresh.

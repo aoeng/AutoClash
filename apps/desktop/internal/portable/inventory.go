@@ -23,6 +23,7 @@ type Feed struct {
 }
 
 type RefreshResult struct {
+	Early      bool
 	Feeds      Feeds
 	Groups     []session.SourceNodes
 	Outbounds  []core.Outbound

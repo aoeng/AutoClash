@@ -91,6 +91,14 @@ func (h *History) RecentQuality(networkID, id string, now time.Time) (rate float
 	return float64(success) / float64(count), total / success, true
 }
 
+// Samples returns a single node's bounded window, oldest first. Ranking
+// a shortlist should not require copying the entire subscription history.
+func (h *History) Samples(networkID, fingerprint string) []Sample {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]Sample(nil), h.samples[networkID+"\x00"+fingerprint]...)
+}
+
 // Snapshot returns a copy of the retained samples keyed by network and node
 // fingerprint. It never returns the internal buffer.
 func (h *History) Snapshot() map[string][]Sample {

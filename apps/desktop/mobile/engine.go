@@ -4,10 +4,12 @@ package mobile
 
 import (
 	"context"
+	"maps"
 	"net/netip"
 	"time"
 
 	"autoclash/apps/desktop/internal/core"
+	"autoclash/apps/desktop/internal/portable"
 	"autoclash/apps/desktop/internal/probe"
 	"autoclash/apps/desktop/internal/routing"
 	"autoclash/apps/desktop/internal/subscription"
@@ -27,7 +29,6 @@ import (
 const (
 	selectorName = "AutoClash"
 	bootstrapDNS = "223.5.5.5"
-	probeURL     = "https://www.gstatic.com/generate_204"
 )
 
 func engineConfig(rules []routing.Rule, outbounds []core.Outbound) (*config.Config, error) {
@@ -150,10 +151,10 @@ type httpsProbe struct {
 }
 
 func (p httpsProbe) Probe(ctx context.Context, node subscription.Node) probe.Outcome {
-	// Each deduplicated node owns a private field map. Never put unverified
-	// nodes into the live selector, even temporarily.
-	fields := p.fields[node.Fingerprint]
-	if fields == nil {
+	// Multiple rounds can use the same read-only configuration. Avoid
+	// mutating the live selector or a previous scan's snapshot.
+	fields := maps.Clone(p.fields[node.Fingerprint])
+	if fields == nil || node.Fingerprint == "" {
 		return probe.Outcome{Err: "config"}
 	}
 	fields["name"] = node.Fingerprint
@@ -162,12 +163,10 @@ func (p httpsProbe) Probe(ctx context.Context, node subscription.Node) probe.Out
 		return probe.Outcome{Err: "config"}
 	}
 	defer outbound.Close()
-	ctx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
-	defer cancel()
-	delay, err := outbound.URLTest(ctx, probeURL, utils.IntRanges[uint16]{utils.NewRange[uint16](204, 204)})
-	// URLTest may return nil error for non-204 responses.
-	if err != nil || delay == 0 || outbound.LastDelayForTestUrl(probeURL) != delay {
-		return probe.Outcome{Err: "https"}
-	}
-	return probe.Outcome{Succeeded: true, LatencyMillis: int(delay)}
+	return portable.VerifyHTTPS(ctx, func(call context.Context, target string, _ time.Duration) (int, bool) {
+		delay, err := outbound.URLTest(call, target, utils.IntRanges[uint16]{utils.NewRange[uint16](204, 204)})
+		// URLTest may return nil error for non-204 responses. The per-URL
+		// history, not aggregate proxy health, confirms the expected status.
+		return int(delay), err == nil && delay > 0 && outbound.LastDelayForTestUrl(target) == delay
+	})
 }
