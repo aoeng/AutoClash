@@ -18,11 +18,16 @@ type Review struct {
 	LowRounds   int       `json:"low_rounds,omitempty"`
 	Reviewed    time.Time `json:"reviewed_at,omitzero"`
 	LastSuccess time.Time `json:"last_success,omitzero"`
+	// One inconclusive sample may be retried without a quality strike.
+	Recheck time.Time `json:"recheck,omitzero"`
 }
 
 func (r Review) Restore(now time.Time) Review {
 	if r.Reviewed.After(now) || r.Reviewed.IsZero() || now.Sub(r.Reviewed) > time.Hour {
 		r.Reviewed, r.LowRounds, r.round = time.Time{}, 0, ""
+	}
+	if !r.Recheck.Equal(r.Reviewed.Add(RecheckDelay)) {
+		r.Recheck = time.Time{}
 	}
 	if r.LastSuccess.After(now) {
 		r.LastSuccess = time.Time{}
@@ -31,7 +36,16 @@ func (r Review) Restore(now time.Time) Review {
 	return r
 }
 
+const RecheckDelay = 12 * time.Second
+
+func (r Review) Deferred() bool {
+	return r.LowRounds > 0 || !r.Recheck.IsZero()
+}
+
 func (r Review) Retry() time.Time {
+	if !r.Recheck.IsZero() {
+		return r.Recheck
+	}
 	switch r.LowRounds {
 	case 1:
 		return r.Reviewed.Add(5 * time.Minute)
@@ -69,7 +83,7 @@ func (r Review) Complete(round string, passed, tested int, at time.Time) Review 
 	if round == "" || r.round == round || tested <= 0 || passed < 0 || passed > tested || at.IsZero() || at.Before(r.Reviewed) {
 		return r
 	}
-	r.Reviewed, r.round = at, round
+	r.Reviewed, r.round, r.Recheck = at, round, time.Time{}
 	if Poor(passed, tested) {
 		r.LowRounds = min(LowLimit, r.LowRounds+1)
 	} else {

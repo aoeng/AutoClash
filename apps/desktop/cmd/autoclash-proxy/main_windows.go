@@ -357,10 +357,14 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 		var firstSource <-chan sourceResult
 		var dialFailures <-chan routing.Group
 		var checked <-chan checkResult
+		committable := backgroundReady
 		if adaptive != nil {
 			dialFailures = active.ProxyFailures
 			if adaptive.review != nil {
 				checked = adaptive.review.ready
+				// Keep draining progress while giving the short review priority
+				// over a completed batch that might invalidate its round.
+				committable = nil
 			}
 		}
 		if adaptive != nil && adaptive.ready == nil && adaptive.firstScan(time.Now()) {
@@ -390,15 +394,14 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 			if !adaptive.acceptReview(check, now) {
 				continue
 			}
-			// A slower job holds a pre-failure copy. Do not let it reintroduce
-			// the failed node or write a previous selection after this move.
-			if adaptive.cancel != nil {
-				adaptive.cancel()
-				adaptive.ready, adaptive.changes, adaptive.cancel = nil, nil, nil
-				backgroundUpdates, backgroundReady = nil, nil
-			}
+			adaptive.preemptProbes()
+			backgroundUpdates, backgroundReady = adaptive.changes, adaptive.ready
 			adaptive.round = newRequestID()
-			current.Background = nil
+			if adaptive.ready == nil {
+				current.Background = nil
+			} else if adaptive.manualBatch.interrupted {
+				current.Background = &measurement{Stage: "preparing", Initialization: true}
+			}
 			if !publishSources(now, game) {
 				stopUnconfirmed()
 			}
@@ -439,8 +442,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 						continue
 					}
 				}
-				if adaptive.collectSources() {
-					adaptive.cancelReview()
+				if adaptive.review == nil && adaptive.collectSources() {
 					if !publishSources(now, game) {
 						stopUnconfirmed()
 						continue
@@ -459,7 +461,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				startBackground(now, idle)
 			}
 		case update := <-backgroundUpdates:
-			if adaptive.job.Err() != nil {
+			if adaptive.job.Err() != nil || adaptive.manualBatch.interrupted {
 				continue
 			}
 			if current.Background != nil && current.Background.Stage == update.Stage && current.Background.Initialization == update.Initialization &&
@@ -475,8 +477,10 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 			} else {
 				emit(current)
 			}
-		case result := <-backgroundReady:
+		case result := <-committable:
 			jobErr := adaptive.job.Err()
+			interrupted := adaptive.manualBatch.interrupted
+			adaptive.manualBatch = manualBatch{}
 			adaptive.cancel()
 			adaptive.ready, adaptive.changes, adaptive.cancel = nil, nil, nil
 			adaptive.forcedRunning = false
@@ -502,7 +506,22 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				startBackground(now, idle)
 				continue
 			}
+			if interrupted && jobErr == nil {
+				// Never merge the canceled round, even if a result was already
+				// buffered. Its fresh download checkpoint is safe to reuse.
+				adaptive.resumeInterrupted(result)
+				startBackground(now, false)
+				continue
+			}
 			if jobErr != nil || result.failed {
+				if result.failed || errors.Is(jobErr, context.DeadlineExceeded) {
+					// A failed probe engine must not be restarted by every 2s
+					// heartbeat, even while primary reviews are overdue.
+					adaptive.probeRetryAfter = now.Add(15 * time.Second)
+					if result.rescue.attempts > 0 {
+						adaptive.rescue = result.rescue
+					}
+				}
 				progress := measurement{Stage: "canceled", Initialization: result.forced}
 				if result.failed {
 					progress.Stage, progress.Message = "failed", result.message
@@ -514,12 +533,15 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				emit(current)
 				continue
 			}
+			adaptive.probeRetryAfter = time.Time{}
 			if result.forced {
 				adaptive.inventory = result.inventory
 			} else {
 				adaptive.acceptReviews(result.inventory)
 			}
-			if result.latencyOnly {
+			if result.rescue.attempts > 0 {
+				adaptive.rescue = result.rescue
+			} else if result.latencyOnly {
 				adaptive.fastRemaining--
 				if result.outcome.Found || adaptive.firstScan(now) {
 					adaptive.next = time.Time{}
@@ -553,7 +575,9 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 					live = result.checkpoint(report)
 				}
 			}
-			if !result.forced && !result.latencyOnly {
+			if result.upkeep {
+				adaptive.next = result.resumeAt
+			} else if !result.forced && !result.latencyOnly {
 				adaptive.pace(now)
 			}
 			current.Background = &live
@@ -1215,15 +1239,17 @@ func pinServer(ctx context.Context, candidate subscription.RuntimeNode) bool {
 type engineProbe struct {
 	client    *core.ControlClient
 	completed *atomic.Int64
+	health    map[string]healthSample
+	fast      bool
 }
 
 func (p engineProbe) Probe(ctx context.Context, node subscription.Node) probe.Outcome {
 	defer p.completed.Add(1)
-	timeout := 4500 * time.Millisecond
-	if deadline, ok := ctx.Deadline(); ok {
-		timeout = max(time.Millisecond, min(timeout, time.Until(deadline)))
+	previousMS := 0
+	if check := p.health[node.Fingerprint].check; check != nil {
+		previousMS = check.Latency
 	}
-	delay, ok, err := p.client.Delay(ctx, "", node.Fingerprint, "https://www.gstatic.com/generate_204", timeout)
+	delay, ok, err := verifyHTTPS(ctx, p.client, node.Fingerprint, previousMS, p.fast)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return probe.Outcome{Err: "timeout"}
 	}

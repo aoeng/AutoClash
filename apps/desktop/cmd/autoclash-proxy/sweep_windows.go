@@ -25,7 +25,7 @@ type sweepProgress struct {
 func (a *adaptiveSession) hasUnmeasured(now time.Time) bool {
 	for _, src := range a.request.Sources {
 		item := a.inventory[src.ID]
-		if !freshSample(item.updated, now) || item.review.LowRounds > 0 && !item.needsReview(now, time.Time{}) {
+		if !freshSample(item.updated, now) || item.review.Deferred() && !item.needsReview(now, time.Time{}) {
 			continue
 		}
 		for _, node := range item.nodes {

@@ -3,20 +3,21 @@ package main
 import (
 	"context"
 	"slices"
-	"sync"
 	"time"
 
 	"autoclash/apps/desktop/internal/core"
 	"autoclash/apps/desktop/internal/probe"
 	"autoclash/apps/desktop/internal/routing"
+	"autoclash/apps/desktop/internal/selection"
 	"autoclash/apps/desktop/internal/session"
 )
 
 const (
 	hotCount       = 3
-	candidateCount = 24
+	candidateCount = 16
 	failureWindow  = 10 * time.Second
 	reviewCooldown = 30 * time.Second
+	reviewTimeout  = 3 * time.Second
 )
 
 // All tiers are views over the current verified group, never additional grants
@@ -31,19 +32,36 @@ func poolFor(group groupState) nodePool {
 	if group.Node != nil {
 		p.primary = group.Node.ID
 	}
+	shortlist := make([]string, 0, hotCount+candidateCount)
 	for _, node := range group.Nodes {
 		if node.ID == p.primary {
 			continue
 		}
-		if len(p.hot) < hotCount {
-			p.hot = append(p.hot, node.ID)
-		} else {
-			p.candidates = append(p.candidates, node.ID)
-			if len(p.candidates) == candidateCount {
-				break
-			}
+		shortlist = append(shortlist, node.ID)
+		if len(shortlist) == cap(shortlist) {
+			break
 		}
 	}
+	// Keep the best ranked backup. Fill the other slots from independent
+	// sources where possible, without promoting unverified or distant nodes.
+	seen := make(map[string]bool)
+	mark := func(id string) {
+		for _, owner := range group.owners[id] {
+			seen[owner] = true
+		}
+	}
+	mark(p.primary)
+	for i, id := range shortlist {
+		if len(p.hot) < hotCount && (i == 0 || slices.ContainsFunc(group.owners[id], func(src string) bool { return !seen[src] })) {
+			p.hot = append(p.hot, id)
+			mark(id)
+		} else {
+			p.candidates = append(p.candidates, id)
+		}
+	}
+	n := min(hotCount-len(p.hot), len(p.candidates))
+	p.hot = append(p.hot, p.candidates[:n]...)
+	p.candidates = p.candidates[n:]
 	return p
 }
 
@@ -176,6 +194,35 @@ type checkJob struct {
 	ready  chan checkResult
 }
 
+type manualBatch struct {
+	cancel      context.CancelFunc
+	interrupted bool
+}
+
+// Ordinary work can be detached. A manual sweep keeps its download phase
+// and start time, but nothing about the pre-failure probe round is reusable.
+func (a *adaptiveSession) preemptProbes() {
+	if a.cancel == nil || a.job.Err() != nil {
+		return
+	}
+	if a.forcedRunning {
+		a.manualBatch.interrupted = true
+		a.manualBatch.cancel()
+		return
+	}
+	a.cancel()
+	a.ready, a.changes, a.cancel = nil, nil, nil
+	a.next = time.Time{}
+}
+
+func (a *adaptiveSession) resumeInterrupted(result backgroundResult) {
+	if result.downloads != nil {
+		a.inventory = result.downloads
+	}
+	a.resumeSweep = result.since
+	a.next = time.Time{}
+}
+
 func (a *adaptiveSession) cancelReview() {
 	if a.review != nil {
 		a.review.cancel()
@@ -184,7 +231,7 @@ func (a *adaptiveSession) cancelReview() {
 }
 
 func (a *adaptiveSession) reviewFailure(ctx context.Context, client *core.ControlClient, group routing.Group, now time.Time) {
-	if a.review != nil || a.force || a.forcedRunning || a.deferred {
+	if a.review != nil {
 		return
 	}
 	for _, slot := range a.plan.states {
@@ -198,22 +245,23 @@ func (a *adaptiveSession) reviewFailure(ctx context.Context, client *core.Contro
 		if !check {
 			return
 		}
+		p.hot = slices.DeleteFunc(p.hot, func(id string) bool {
+			return !a.reviewMember(slot, id, now)
+		})
 		if len(p.hot) == 0 {
 			// No safe failover target: move regular verification forward.
 			a.expedite(p.primary)
 			return
 		}
-		call, cancel := context.WithTimeout(ctx, 3*time.Second)
+		call, cancel := context.WithTimeout(ctx, reviewTimeout)
 		job := &checkJob{cancel: cancel, ready: make(chan checkResult, 1)}
 		a.review = job
 		result := checkResult{round: a.round, group: group, primary: p.primary, started: now}
 		go func() {
 			defer cancel()
 			job.ready <- verifyPool(call, result, p, func(ctx context.Context, id string) bool {
-				probeCtx, stop := context.WithTimeout(ctx, 1200*time.Millisecond)
-				defer stop()
-				_, ok, err := client.Delay(probeCtx, "", id, "https://www.gstatic.com/generate_204", 1100*time.Millisecond)
-				return ok && err == nil && probeCtx.Err() == nil
+				_, ok, err := verifyHTTPS(ctx, client, id, 0, true)
+				return ok && err == nil && ctx.Err() == nil
 			})
 		}()
 		return
@@ -221,23 +269,30 @@ func (a *adaptiveSession) reviewFailure(ctx context.Context, client *core.Contro
 }
 
 func verifyPool(ctx context.Context, result checkResult, p nodePool, check func(context.Context, string) bool) checkResult {
-	// Probe backups in parallel with the primary. A second independent
-	// failure is required, and only a verified group member can take over.
-	available := make([]bool, len(p.hot))
-	var checks sync.WaitGroup
+	// Each check already tries two independent HTTPS targets on failure.
+	// Never double the deadline by repeating that whole sequence.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	available := make([]chan bool, len(p.hot))
 	for i, id := range p.hot {
-		checks.Go(func() { available[i] = check(ctx, id) })
+		ready := make(chan bool, 1)
+		available[i] = ready
+		go func() { ready <- check(ctx, id) }()
 	}
 	result.healthy = check(ctx, p.primary)
-	if !result.healthy && ctx.Err() == nil {
-		result.healthy = check(ctx, p.primary)
+	if result.healthy {
+		return result
 	}
-	checks.Wait()
-	if !result.healthy && ctx.Err() == nil {
-		for i, id := range p.hot {
-			if available[i] {
+	// Honor ranking without waiting for lower-ranked timeouts once a
+	// preferable standby is known to work.
+	for i, id := range p.hot {
+		select {
+		case <-ctx.Done():
+			return result
+		case ok := <-available[i]:
+			if ok && ctx.Err() == nil {
 				result.replacement = id
-				break
+				return result
 			}
 		}
 	}
@@ -254,11 +309,35 @@ func (a *adaptiveSession) expedite(id string) {
 	a.next = time.Time{}
 }
 
+// A deferred game reload can leave retired standbys physically installed.
+// Inspect this node alone so another expired standby cannot veto a move.
+func (a *adaptiveSession) reviewMember(slot groupState, id string, now time.Time) bool {
+	slot.Nodes = []selection.Candidate{{ID: id}}
+	if a.request.Policy.Blocked[id] || a.expired([]groupState{slot}, now) {
+		return false
+	}
+	if len(slot.owners) == 0 {
+		return true
+	}
+	for _, owner := range slot.owners[id] {
+		item := a.inventory[owner]
+		if !freshSample(item.updated, now) {
+			continue
+		}
+		for _, node := range item.nodes {
+			if node.Node.Fingerprint == id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Revalidate both ends after the asynchronous check. Changes to a round,
 // user choice, observed traffic or eligibility invalidate the proposed move.
 func (a *adaptiveSession) acceptReview(result checkResult, now time.Time) bool {
-	if a.round != result.round || result.healthy || a.force || a.forcedRunning || a.deferred ||
-		now.Sub(result.started) > 3*time.Second || a.traffic[result.primary].lastData.After(result.started) {
+	if a.round != result.round || result.healthy || now.Before(result.started) ||
+		now.Sub(result.started) > reviewTimeout+time.Second || a.traffic[result.primary].lastData.After(result.started) {
 		return false
 	}
 	for _, slot := range a.plan.states {
@@ -269,11 +348,13 @@ func (a *adaptiveSession) acceptReview(result checkResult, now time.Time) bool {
 			a.expedite(result.primary)
 			return false
 		}
-		if !slices.Contains(poolFor(slot).hot, result.replacement) || a.expired(a.plan.states, now) {
+		if !slices.Contains(poolFor(slot).hot, result.replacement) ||
+			!a.reviewMember(slot, result.primary, now) || !a.reviewMember(slot, result.replacement, now) {
 			return false
 		}
 		old := a.health[result.primary]
 		old = recordProbeFailure(result.primary, old, "timeout", now)
+		old.history[0].ConfirmedFailure = true
 		old.check = nil
 		a.health[result.primary] = old
 		a.confirmedReplacement = result

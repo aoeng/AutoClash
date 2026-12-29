@@ -8,7 +8,135 @@ import (
 	"autoclash/apps/desktop/internal/routing"
 	"autoclash/apps/desktop/internal/selection"
 	"autoclash/apps/desktop/internal/session"
+	"autoclash/apps/desktop/internal/subscription"
 )
+
+func (check *recoveryHTTPS) usable(now time.Time) bool {
+	return check != nil && freshSample(check.At, now) && check.Latency >= 0 && check.SuccessRate > 0 && check.SuccessRate <= 1
+}
+
+// A saved choice is only a ranking hint. Never carry a session's manual
+// override, a failing outlet, or a DIRECT fallback across launches.
+func lastAutomaticSelections(groups []groupState, health map[string]healthSample, now time.Time) map[routing.Group]string {
+	selected := make(map[routing.Group]string)
+	for _, group := range groups {
+		if group.Manual || group.Node == nil {
+			continue
+		}
+		id := group.Node.ID
+		sample := health[id]
+		if sample.tries == 0 && sample.check.usable(now) {
+			selected[group.Group] = id
+		}
+	}
+	return selected
+}
+
+// The normal group planner has already applied blocking, HTTPS, UDP and
+// download requirements. Changed region/favorite preferences take priority.
+func preferLastSelection(plan groupPlan, request command) {
+	for i := range plan.states {
+		state := &plan.states[i]
+		if state.Node == nil {
+			continue
+		}
+		last := request.Recovery.LastSelected[state.Group]
+		best := request.Policy.rank(state.Group, request.GameRegion, *state.Node)
+		for j, candidate := range state.Nodes {
+			if candidate.ID == last && request.Policy.rank(state.Group, request.GameRegion, candidate) == best {
+				state.Node = &state.Nodes[j]
+				break
+			}
+		}
+	}
+}
+
+// At most three primaries and two backups per group. Resolve concurrently
+// and stop waiting for slow backups as soon as all primaries are ready.
+func pinQuickCandidates(ctx context.Context, plan groupPlan, rows map[string]recoveryCandidate,
+	pin func(context.Context, subscription.RuntimeNode) bool) []core.Outbound {
+	ids := make(map[string]bool)
+	for _, state := range plan.states {
+		if state.Node != nil {
+			ids[state.Node.ID] = true
+		}
+	}
+	waiting := len(ids)
+	for _, state := range plan.states {
+		hot := poolFor(state).hot
+		for _, id := range hot[:min(2, len(hot))] {
+			if _, exists := ids[id]; !exists {
+				ids[id] = false
+			}
+		}
+	}
+	budget, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	defer cancel()
+	ready := make(chan core.Outbound, len(ids))
+	for id := range ids {
+		node := rows[id].node
+		go func() {
+			if pin(budget, node) {
+				ready <- core.Outbound{Name: id, Fields: node.Fields}
+			} else {
+				ready <- core.Outbound{}
+			}
+		}()
+	}
+	var pinned []core.Outbound
+	var grace <-chan time.Time
+	for range ids {
+		select {
+		case item := <-ready:
+			if item.Name != "" {
+				pinned = append(pinned, item)
+				if ids[item.Name] {
+					waiting--
+					if waiting == 0 {
+						grace = time.After(75 * time.Millisecond)
+					}
+				}
+			}
+		case <-budget.Done():
+			return pinned
+		case <-grace:
+			return pinned
+		}
+	}
+	return pinned
+}
+
+func quickRecoveryPlan(ctx context.Context, request command, rules []routing.Rule, network string, now time.Time) groupPlan {
+	groups, candidates, _ := validateRecovery(ctx, request.Recovery, request.Sources, network, now, true)
+	if len(candidates) == 0 || ctx.Err() != nil {
+		return planGroups(nil, nil, nil, rules, request.round, request.GameRegion, now, request.proxyOnly)
+	}
+	// Rank only verified rows. The full, unmodified inventory is handed to
+	// newAdaptive for ongoing checks, including nodes outside the hot set.
+	cache := *request.Recovery
+	cache.Nodes = make([]recoveryNode, 0, len(candidates))
+	rows := make(map[string]recoveryCandidate, len(candidates))
+	eligible := make([]core.Outbound, 0, len(candidates))
+	for _, row := range candidates {
+		id := row.node.Node.Fingerprint
+		rows[id] = row
+		cache.Nodes = append(cache.Nodes, row.cached)
+		eligible = append(eligible, core.Outbound{Name: id})
+	}
+	rank := func(outbounds []core.Outbound, at time.Time) groupPlan {
+		plan := planGroups(&cache, groups, outbounds, rules, request.round, request.GameRegion, at, request.proxyOnly, request.Policy)
+		preferLastSelection(plan, request)
+		return plan
+	}
+	pinned := pinQuickCandidates(ctx, rank(eligible, now), rows, pinServer)
+	// Recheck eligibility at application time. Never launch name-only
+	// placeholders, expired measurements, or hosts which failed to pin.
+	cache.Nodes = cache.Nodes[:0]
+	for _, item := range pinned {
+		cache.Nodes = append(cache.Nodes, rows[item.Name].cached)
+	}
+	return rank(pinned, time.Now())
+}
 
 func cachedCandidates(snapshot *recoverySnapshot, nodes []session.SourceNodes, network, round string, now time.Time) []selection.Candidate {
 	if snapshot == nil {
@@ -18,6 +146,9 @@ func cachedCandidates(snapshot *recoverySnapshot, nodes []session.SourceNodes, n
 	// associate a sample with the wrong outbound.
 	samples := make(map[string]*recoveryHTTPS, len(snapshot.Nodes))
 	for _, node := range snapshot.Nodes {
+		if !node.HTTPS.usable(now) {
+			continue
+		}
 		if id, ok := recoveryFingerprint(node); ok {
 			samples[id] = node.HTTPS
 		}
@@ -26,7 +157,7 @@ func cachedCandidates(snapshot *recoverySnapshot, nodes []session.SourceNodes, n
 	for _, item := range session.Aggregate(nodes) {
 		node := item.Node
 		check := samples[node.Fingerprint]
-		if check == nil || !freshSample(check.At, now) || check.Latency < 0 || check.SuccessRate <= 0 || check.SuccessRate > 1 {
+		if check == nil {
 			continue
 		}
 		candidates = append(candidates, selection.Candidate{
@@ -62,11 +193,9 @@ func prepareQuickSession(ctx context.Context, request command, rules []routing.R
 		request.proxyOnly = true
 		rules = ordinaryRules(rules)
 	}
-	recoveryCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	nodes, outbounds, _ := recoverNodes(recoveryCtx, request.Recovery, request.Sources, network, now)
-	cancel()
 	request.round = newRequestID()
-	plan := planGroups(request.Recovery, nodes, outbounds, rules, request.round, request.GameRegion, time.Now(), request.proxyOnly, request.Policy)
+	plan := quickRecoveryPlan(ctx, request, rules, network, now)
+	outbounds := plan.outbounds
 	if ctx.Err() != nil || networkID() != network {
 		return retry("network")
 	}

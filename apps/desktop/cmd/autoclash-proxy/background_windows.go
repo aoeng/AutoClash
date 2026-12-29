@@ -44,13 +44,14 @@ type sourceInventory struct {
 }
 
 type healthSample struct {
-	check    *recoveryHTTPS
-	tries    int
-	next     time.Time
-	at       time.Time
-	failure  string
-	history  []measurementSample
-	outbound core.Outbound
+	lastCapabilityAttempt time.Time
+	check                 *recoveryHTTPS
+	tries                 int
+	next                  time.Time
+	at                    time.Time
+	failure               string
+	history               []measurementSample
+	outbound              core.Outbound
 }
 
 type groupHold struct {
@@ -60,6 +61,7 @@ type groupHold struct {
 }
 
 type adaptiveSession struct {
+	probeRetryAfter      time.Time
 	probes               probePool
 	traffic              map[string]trafficSignal
 	review               *checkJob
@@ -71,6 +73,7 @@ type adaptiveSession struct {
 	path                 *physicalPath
 	rules                []routing.Rule
 	plan                 groupPlan
+	lastSelected         map[routing.Group]string
 	inventory            map[string]sourceInventory
 	health               map[string]healthSample
 	holds                map[routing.Group]groupHold
@@ -85,17 +88,23 @@ type adaptiveSession struct {
 	bytes                int64
 	deferred             bool
 	forcedRunning        bool
+	manualBatch          manualBatch
 	resumeSweep          time.Time
 	heavyAllowed         atomic.Bool
 	fastUntil            time.Time
 	fastRemaining        int
+	rescue               rescueSchedule
 }
 
 type backgroundResult struct {
+	downloads   map[string]sourceInventory
 	more        bool
 	sweep       sweepProgress
 	since       time.Time
 	latencyOnly bool
+	rescue      rescueSchedule
+	upkeep      bool
+	resumeAt    time.Time
 	round       string
 	observed    map[string]capabilities
 	inventory   map[string]sourceInventory
@@ -115,6 +124,9 @@ func newAdaptive(request command, rules []routing.Rule, path *physicalPath, netw
 	}
 	a.request.Recovery = nil
 	if snapshot := request.Recovery; snapshot.matches(network, recoverySourceKey(request.Sources), now) {
+		if len(plan.states) == 0 {
+			a.lastSelected = snapshot.LastSelected
+		}
 		for _, src := range request.Sources {
 			meta, exists := snapshot.Sources[src.ID]
 			if !exists {
@@ -196,6 +208,8 @@ func newAdaptive(request command, rules []routing.Rule, path *physicalPath, netw
 // user starts transferring data immediately or starts in the tray.
 func (a *adaptiveSession) beginFirstScan(now time.Time) {
 	a.fastRemaining = 0
+	a.rescue = rescueSchedule{}
+	a.probeRetryAfter = time.Time{}
 	if a.request.QuickStart && len(a.request.Sources) > 0 {
 		a.fastRemaining = firstProbeBatches
 		a.fastUntil = now.Add(45 * time.Second)
@@ -240,7 +254,7 @@ func (a *adaptiveSession) hasDueNodes(now time.Time) bool {
 		for _, node := range item.nodes {
 			id := node.Node.Fingerprint
 			h := a.health[id]
-			if !a.request.Policy.Blocked[id] && (dueReview || !now.Before(h.next) && (item.review.LowRounds == 0 || h.check != nil || a.request.Policy.Favorites[id])) {
+			if !a.request.Policy.Blocked[id] && (dueReview || !now.Before(h.next) && (!item.review.Deferred() || h.check != nil || a.request.Policy.Favorites[id])) {
 				return true
 			}
 		}
@@ -249,17 +263,38 @@ func (a *adaptiveSession) hasDueNodes(now time.Time) bool {
 }
 
 func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, history *probe.History, current state, now time.Time) {
-	if a.ready != nil || now.Before(a.next) || len(a.request.Sources) == 0 || !a.path.valid() {
+	if a.ready != nil || len(a.request.Sources) == 0 || !a.path.valid() {
 		return
 	}
 	resume := !a.resumeSweep.IsZero()
 	forced := a.force || resume
-	fast := !forced && a.firstScan(now)
-	if !idle && len(a.inventory) == 0 && !a.force && !fast {
+	if !forced && now.Before(a.probeRetryAfter) {
 		return
 	}
-	if !forced && !a.hasDueNodes(now) {
+	fast := !forced && a.firstScan(now)
+	if !idle && len(a.inventory) == 0 && !forced && !fast {
 		return
+	}
+	ranks := poolRanks(current.Groups)
+	upkeep := !forced && !fast && a.upkeepDue(ranks, now)
+	var rescue rescueSchedule
+	if !forced && !upkeep {
+		// A shared outage recheck and zero-route rescue both bypass the
+		// usual idle/tray pause. Fresh samples take precedence over rescue.
+		wait := now.Before(a.next) && !fast
+		for _, item := range a.inventory {
+			if !item.review.Recheck.IsZero() && item.needsReview(now, time.Time{}) {
+				wait = false
+				break
+			}
+		}
+		if wait || !a.hasDueNodes(now) {
+			var due bool
+			if rescue, due = a.nextRescue(now); !due {
+				return
+			}
+			fast = true
+		}
 	}
 	timeout := 5 * time.Minute
 	if forced {
@@ -273,7 +308,12 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 	sources, network, force := a.request.Sources, a.network, forced
 	options := probeOptions{idle: idle, force: force, refresh: a.force, first: fast, proxyOnly: a.request.proxyOnly, since: a.resumeSweep}
 	a.resumeSweep = time.Time{}
-	options.ranks = poolRanks(current.Groups)
+	a.manualBatch = manualBatch{}
+	if forced {
+		options.probeCtx, a.manualBatch.cancel = context.WithCancel(job)
+	}
+	options.ranks, options.upkeep, options.rescue = ranks, upkeep, rescue
+	resumeAt := a.next
 	options.policy = a.request.Policy
 	if !a.request.Light {
 		options.pool = &a.probes
@@ -307,12 +347,16 @@ func (a *adaptiveSession) start(ctx context.Context, binary string, idle bool, h
 			}
 		})
 		result.forced = force
+		result.upkeep, result.resumeAt, result.rescue = upkeep, resumeAt, rescue
 		result.history = localHistory.Snapshot()
 		ready <- result
 	}()
 }
 
 type probeOptions struct {
+	upkeep               bool
+	rescue               rescueSchedule
+	probeCtx             context.Context
 	since                time.Time
 	discover             bool
 	stocked              bool
@@ -327,9 +371,18 @@ type probeOptions struct {
 
 func (o probeOptions) batchLimit() int {
 	if o.force {
+		if len(o.ranks) > 0 {
+			return 192
+		}
 		return initializationBatch
 	}
+	if o.rescue.attempts > 0 {
+		return 24
+	}
 	if o.discover && !o.stocked {
+		if len(o.ranks) > 0 {
+			return 96
+		}
 		return 384
 	}
 	if o.reduced || o.first && (o.refresh || o.stopped) {
@@ -346,6 +399,8 @@ func (o probeOptions) params(network, round string) session.Params {
 		p.FirstSuccessWindow = 200 * time.Millisecond
 	} else if o.force {
 		p.Concurrency = windowsProbeConcurrency
+	} else if o.upkeep {
+		p.Concurrency = 8
 	} else if o.discover && !o.stocked {
 		p.Concurrency = 20
 	} else if o.reduced {
@@ -365,6 +420,18 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 	if refresh {
 		report := sourceReporter(sources, inventory, health, options, emit)
 		failed = refreshSources(ctx, sources, inventory, now, options, heavyAllowed, report)
+		if options.probeCtx != nil {
+			// Preserve only completed downloads, before the round updates
+			// source quality, node state or probe history.
+			result.downloads = maps.Clone(inventory)
+		}
+	}
+	if force && options.since.IsZero() {
+		options.since = now
+	}
+	result.since = options.since
+	if options.probeCtx != nil {
+		ctx = options.probeCtx
 	}
 	if ctx.Err() != nil {
 		return result
@@ -378,32 +445,45 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 			delete(health, id)
 		}
 	}
-	if force && options.since.IsZero() {
-		options.since = now
-	}
-	result.since = options.since
 	nodes := session.Aggregate(groups)
 	started := time.Now()
 	options.stocked = enoughHealthy(health, options.policy, started)
-	plan := planQuality(nodes, inventory, health, options.policy, options.since, started)
-	due, progress := plan.candidates(nodes, inventory, health, &options, started)
+	var plan qualityPlan
+	var due, overdue []session.AggregatedNode
+	var progress sweepProgress
+	if options.upkeep || force {
+		overdue = scheduledReviews(nodes, health, options, started)
+	}
+	switch {
+	case options.upkeep:
+		due = overdue
+	case options.rescue.attempts > 0:
+		due = rescueBatch(nodes, inventory, health, options, started)
+	default:
+		plan = planQuality(nodes, inventory, health, options.policy, options.since, started)
+		due, progress = plan.candidates(nodes, inventory, health, &options, started)
+	}
 	orderProbes(due, options, network, history, health, now)
 	if force || options.discover || options.first {
 		due = spreadSources(due, options.batchLimit())
 	} else {
 		due = due[:min(options.batchLimit(), len(due))]
 	}
+	repeats := 0
+	if force {
+		due, repeats = prependReviews(overdue, due, health, options)
+	}
 	if progress.Total > 0 {
 		send := emit
 		result.sweep = progress
-		result.sweep.Checked += len(due)
+		result.sweep.Checked += len(due) - repeats
 		emit = func(m measurement) {
 			m.sweepProgress = progress
 			if m.Stage == "https" {
-				m.Checked += int(m.Completed) + len(due) - m.Total
+				m.Checked += max(0, int(m.Completed)+len(due)-m.Total-repeats)
 			}
 			if m.Stage == "udp" || m.Stage == "download" {
-				m.Checked += len(due)
+				m.Checked += len(due) - repeats
 			}
 			send(m)
 		}
@@ -445,7 +525,7 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 		groups[index].Nodes = slices.DeleteFunc(slices.Clone(groups[index].Nodes), func(node subscription.Node) bool { return available[node.Fingerprint].Name == "" })
 	}
 	emit(measurement{Stage: "https", Total: len(outbounds)})
-	live := &backgroundProbe{engineProbe: engineProbe{client: engine.Client, completed: &completed},
+	live := &backgroundProbe{engineProbe: engineProbe{client: engine.Client, completed: &completed, health: health, fast: options.first},
 		emit: emit, total: len(outbounds), tests: make(map[string]probeUpdate)}
 	outcome, err := session.Run(ctx, groups, options.params(network, result.round), history, live)
 	if err != nil {
@@ -454,7 +534,11 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 	}
 	capabilityResults := make(map[string]capabilities)
 	if !options.first && (!options.proxyOnly || force) && (idle || force) {
-		capabilityResults = measureCapabilities(ctx, engine, outcome, idle, emit, capabilitySchedule{active: priority, health: health, heavy: heavyAllowed})
+		candidates := outcome
+		if options.upkeep {
+			candidates = upkeepCapabilities(outcome, health, priority, time.Now())
+		}
+		capabilityResults = measureCapabilities(ctx, engine, candidates, idle, emit, capabilitySchedule{active: priority, health: health, heavy: heavyAllowed})
 	}
 	result.observed = capabilityResults
 	for i, candidate := range outcome.Candidates {
@@ -474,7 +558,10 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 				check.DownloadBPS, check.DownloadAt = previous.check.DownloadBPS, previous.check.DownloadAt
 			}
 		}
-		measured := capabilityResults[id]
+		measured, attempted := capabilityResults[id]
+		if attempted {
+			previous.lastCapabilityAttempt = now
+		}
 		// Presence records a successful HTTPS observation even when the more
 		// expensive capability probes were skipped for this node.
 		result.observed[id] = measured
@@ -484,20 +571,12 @@ func runBackground(ctx context.Context, binary string, sources []source, network
 		if measured.Download != nil {
 			check.DownloadBPS, check.DownloadAt = *measured.Download, now
 		}
-		next := now.Add(healthyProbeInterval)
-		if options.ranks[id] == 2 && idle {
-			// Verified standbys are revisited before ordinary candidates.
-			next = now.Add(healthyProbeInterval / 2)
-		}
-		if options.reduced && !idle && priority[id] && !options.proxyOnly {
-			// Retry capabilities when traffic settles, even in the tray.
-			next = now.Add(90 * time.Second)
-		}
+		next := now.Add(checkInterval(options.ranks[id]))
 		if options.first {
 			// Include these winners in the next full background round.
 			next = time.Time{}
 		}
-		health[id] = healthSample{check: &check, outbound: available[id], next: next, at: tested.ProbedAt,
+		health[id] = healthSample{check: &check, outbound: available[id], next: next, at: tested.ProbedAt, lastCapabilityAttempt: previous.lastCapabilityAttempt,
 			history: appendSample(previous.history, measurementSample{At: tested.ProbedAt, Passed: true, Latency: check.Latency})}
 	}
 	result.outcome = outcome
@@ -515,6 +594,12 @@ func prepareBackgroundOutbounds(ctx context.Context, due []session.AggregatedNod
 		failure  string
 	}
 	results := make([]endpoint, len(due))
+	// Start the first HTTPS wave as soon as a small group is pinned.
+	// The DNS tail remains unmeasured and can join a later round.
+	pins, stopPins := context.WithCancel(ctx)
+	defer stopPins()
+	var grace *time.Timer
+	var firstReady sync.Once
 	var completed atomic.Int64
 	var workers sync.WaitGroup
 	queue := make(chan int)
@@ -525,7 +610,7 @@ func prepareBackgroundOutbounds(ctx context.Context, due []session.AggregatedNod
 	for range min(workersLimit, len(due)) {
 		workers.Go(func() {
 			for index := range queue {
-				if ctx.Err() != nil {
+				if pins.Err() != nil {
 					continue
 				}
 				item := due[index].Node
@@ -534,15 +619,23 @@ func prepareBackgroundOutbounds(ctx context.Context, due []session.AggregatedNod
 				if !cacheableNode(item.Name, node.Fields) {
 					results[index].failure = "unsupported"
 				} else {
-					pinCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+					pinCtx, cancel := context.WithTimeout(pins, 2*time.Second)
 					ok := pinServer(pinCtx, node)
 					cancel()
+					if pins.Err() != nil {
+						continue
+					}
 					if !ok {
 						results[index].failure = "resolve"
 					} else if !options.force && !options.first && health[item.Fingerprint].tries > 0 && item.Type != "hysteria2" && !fastTCP(ctx, node) {
 						results[index].failure = "unreachable"
 					} else {
 						results[index].outbound = core.Outbound{Name: item.Fingerprint, Fields: node.Fields}
+						if options.first {
+							firstReady.Do(func() {
+								grace = time.AfterFunc(100*time.Millisecond, stopPins)
+							})
+						}
 					}
 				}
 				emit(measurement{Stage: "preparing", Completed: completed.Add(1), Total: len(due)})
@@ -554,6 +647,9 @@ func prepareBackgroundOutbounds(ctx context.Context, due []session.AggregatedNod
 	}
 	close(queue)
 	workers.Wait()
+	if grace != nil {
+		grace.Stop()
+	}
 	var outbounds []core.Outbound
 	for i, result := range results {
 		id := due[i].Node.Fingerprint
@@ -781,6 +877,18 @@ func (a *adaptiveSession) snapshot(now time.Time) (*recoverySnapshot, []session.
 		}
 		snapshot.Nodes = append(snapshot.Nodes, cached)
 	}
+	snapshot.LastSelected = lastAutomaticSelections(a.plan.states, a.health, now)
+	// An offline refresh has no applied group plan. Preserve the previous
+	// live choices only while the outlet is still present and healthy.
+	if len(a.plan.states) == 0 {
+		for _, group := range routeGroups {
+			id := a.lastSelected[group]
+			sample := a.health[id]
+			if _, exists := originals[id]; exists && !a.request.Policy.Blocked[id] && sample.tries == 0 && sample.check.usable(now) {
+				snapshot.LastSelected[group] = id
+			}
+		}
+	}
 	return snapshot, groups, outbounds
 }
 
@@ -879,8 +987,12 @@ func (a *adaptiveSession) measurement(plan groupPlan, now time.Time, stage, mess
 func (a *adaptiveSession) commit(ctx context.Context, engine *core.Process, current *state, rules []routing.Rule,
 	game bool, observed map[string]capabilities, now time.Time) (*recoverySnapshot, bool, bool) {
 	snapshot, nodes, outbounds := a.snapshot(now)
-	plan := planGroups(snapshot, nodes, outbounds, rules, a.round, a.request.GameRegion, now, a.request.proxyOnly, a.request.Policy)
+	plan := planGroupsWithHealth(a.health, snapshot, nodes, outbounds, rules, a.round, a.request.GameRegion, now, a.request.proxyOnly, a.request.Policy)
 	plan, invalid := a.choose(plan, current.Groups, game, observed, now)
+	deferred := false
+	if a.confirmedReplacement.replacement != "" && slices.Equal(a.rules, rules) {
+		plan, deferred = a.selectorFailover(plan, a.confirmedReplacement)
+	}
 	a.confirmedReplacement = checkResult{}
 	if game && !invalid && slices.Equal(a.rules, rules) && a.needsReload(rules, plan) {
 		a.deferred = true
@@ -903,10 +1015,11 @@ func (a *adaptiveSession) commit(ctx context.Context, engine *core.Process, curr
 			current.Message = "手动节点已不可用，已恢复该组自动选择"
 		}
 	}
-	a.deferred = false
+	a.deferred = deferred
 	updateGroupState(current, plan.states)
 	if current.Node != nil {
 		a.fastRemaining = 0
 	}
+	snapshot.LastSelected = lastAutomaticSelections(plan.states, a.health, now)
 	return snapshot, true, true
 }

@@ -17,6 +17,7 @@ import (
 
 	"autoclash/apps/desktop/internal/core"
 	"autoclash/apps/desktop/internal/feedquality"
+	"autoclash/apps/desktop/internal/routing"
 	"autoclash/apps/desktop/internal/session"
 	"autoclash/apps/desktop/internal/storage"
 	"autoclash/apps/desktop/internal/subscription"
@@ -69,12 +70,13 @@ type recoveryHTTPS struct {
 }
 
 type recoverySnapshot struct {
-	Version   int                       `json:"version"`
-	FetchedAt time.Time                 `json:"fetched_at"`
-	Network   string                    `json:"network"`
-	SourceKey string                    `json:"source_key"`
-	Nodes     []recoveryNode            `json:"nodes"`
-	Sources   map[string]sourceSchedule `json:"sources,omitempty"`
+	LastSelected map[routing.Group]string  `json:"last_selected,omitempty"`
+	Version      int                       `json:"version"`
+	FetchedAt    time.Time                 `json:"fetched_at"`
+	Network      string                    `json:"network"`
+	SourceKey    string                    `json:"source_key"`
+	Nodes        []recoveryNode            `json:"nodes"`
+	Sources      map[string]sourceSchedule `json:"sources,omitempty"`
 }
 
 type recoveryReply struct {
@@ -125,10 +127,15 @@ func validRecoveryRequest(id string) bool {
 	return err == nil
 }
 
-// recoverNodes verifies the whole snapshot before resolving or applying any
-// outbound. Nodes are re-pinned and will take the normal HTTPS probe path.
-func recoverNodes(ctx context.Context, snapshot *recoverySnapshot, sources []source,
-	network string, now time.Time) ([]session.SourceNodes, []core.Outbound, map[string]map[string]any) {
+type recoveryCandidate struct {
+	node   subscription.RuntimeNode
+	cached recoveryNode
+}
+
+// Both startup paths validate the entire snapshot before any DNS request.
+// The quick path only needs inventory rows with a successful, fresh check.
+func validateRecovery(ctx context.Context, snapshot *recoverySnapshot, sources []source,
+	network string, now time.Time, quick bool) ([]session.SourceNodes, []recoveryCandidate, map[string]map[string]any) {
 	if !snapshot.matches(network, recoverySourceKey(sources), now) {
 		return nil, nil, nil
 	}
@@ -138,35 +145,50 @@ func recoverNodes(ctx context.Context, snapshot *recoverySnapshot, sources []sou
 		positions[item.ID] = index
 		groups[index].SourceID = item.ID
 	}
-	candidates := make([]subscription.RuntimeNode, 0, len(snapshot.Nodes))
-	quality := make(map[string]*recoveryHTTPS)
+	var candidates []recoveryCandidate
 	originals := make(map[string]map[string]any, len(snapshot.Nodes))
 	for _, cached := range snapshot.Nodes {
+		if ctx.Err() != nil {
+			return nil, nil, nil
+		}
 		node, valid := subscription.RestoreRuntimeNode(cached.Name, cached.Fields)
 		if !valid || len(cached.SourceIDs) == 0 || originals[node.Node.Fingerprint] != nil {
 			return nil, nil, nil
 		}
 		originals[node.Node.Fingerprint] = cached.Fields
+		checked := cached.HTTPS != nil && freshSample(cached.HTTPS.At, now)
+		if quick && cached.Schedule != nil && cached.Schedule.Tries > 0 {
+			checked = false
+		}
 		fresh := false
 		for _, id := range cached.SourceIDs {
 			index, enabled := positions[id]
 			if !enabled {
 				return nil, nil, nil
 			}
-			if snapshot.Sources != nil && !freshSample(snapshot.Sources[id].Updated, now) {
+			if quick && !checked || snapshot.Sources != nil && !freshSample(snapshot.Sources[id].Updated, now) {
 				continue
 			}
 			fresh = true
 			groups[index].Nodes = append(groups[index].Nodes, node.Node)
 		}
-		if fresh && (snapshot.Sources == nil || cached.HTTPS != nil && freshSample(cached.HTTPS.At, now)) {
-			candidates = append(candidates, node)
-			quality[node.Node.Fingerprint] = cached.HTTPS
+		if fresh && (snapshot.Sources == nil || checked) {
+			candidates = append(candidates, recoveryCandidate{node, cached})
 		}
 	}
-	slices.SortStableFunc(candidates, func(a, b subscription.RuntimeNode) int {
-		return compareChecks(quality[a.Node.Fingerprint], quality[b.Node.Fingerprint])
+	return groups, candidates, originals
+}
+
+func recoverNodes(ctx context.Context, snapshot *recoverySnapshot, sources []source,
+	network string, now time.Time) ([]session.SourceNodes, []core.Outbound, map[string]map[string]any) {
+	groups, rows, originals := validateRecovery(ctx, snapshot, sources, network, now, false)
+	slices.SortStableFunc(rows, func(a, b recoveryCandidate) int {
+		return compareChecks(a.cached.HTTPS, b.cached.HTTPS)
 	})
+	candidates := make([]subscription.RuntimeNode, len(rows))
+	for i, row := range rows {
+		candidates[i] = row.node
+	}
 	outbounds := pinCandidates(ctx, candidates)
 	return groups, outbounds, originals
 }

@@ -17,7 +17,7 @@ import (
 // The pipe ACL and server PID check authenticate the peer. This greeting is
 // only for compatibility. Never send user data until it has been checked.
 const serviceProtocol = 2
-const serviceBuild = "2.8"
+const serviceBuild = "2.9"
 
 type serviceInfo struct {
 	Status   string   `json:"status"`

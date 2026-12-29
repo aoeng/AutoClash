@@ -18,7 +18,7 @@ func (item sourceInventory) windowStart(manual time.Time) time.Time {
 	if !manual.IsZero() {
 		return manual
 	}
-	if item.review.LowRounds > 0 {
+	if item.review.Deferred() {
 		return item.review.Retry()
 	}
 	return item.updated
@@ -132,8 +132,53 @@ func (p qualityPlan) candidates(nodes []session.AggregatedNode, inventory map[st
 	return pendingBatch(filtered, health, opts, now)
 }
 
+// Ambiguous losses get one short, rotating recheck. Avoid declaring a
+// network outage on the strength of one failed HTTPS node or a shared ID.
+func (p qualityPlan) inconclusive(health map[string]healthSample) map[string]bool {
+	retry := map[string]bool{}
+	failed := map[string]bool{}
+	distinct := map[string]bool{}
+	largest := 0
+	working := false
+	for src, w := range p.windows {
+		passed, tested := w.count(health)
+		working = working || passed > 0
+		if passed > 0 || tested < 3 {
+			continue
+		}
+		dns, transport := 0, 0
+		for _, id := range w.ids {
+			h := health[id]
+			if h.at.Before(w.since) {
+				continue
+			}
+			switch h.failure {
+			case "resolve":
+				dns++
+			case "timeout", "https probe failed", "unreachable":
+				transport++
+				distinct[id] = true
+			}
+		}
+		if dns == tested {
+			retry[src] = true
+		}
+		if transport == tested {
+			failed[src] = true
+			largest = max(largest, transport)
+		}
+	}
+	if !working && len(failed) >= 2 && len(distinct) >= 6 && len(distinct) > largest {
+		for src := range failed {
+			retry[src] = true
+		}
+	}
+	return retry
+}
+
 func (p qualityPlan) commit(inventory map[string]sourceInventory, health map[string]healthSample, round string, now time.Time) bool {
 	partial := false
+	retry := p.inconclusive(health)
 	for src, w := range p.windows {
 		passed, tested := w.count(health)
 		if tested != len(w.ids) {
@@ -141,7 +186,12 @@ func (p qualityPlan) commit(inventory map[string]sourceInventory, health map[str
 			continue
 		}
 		item := inventory[src]
-		item.review = item.review.Complete(round, passed, tested, now)
+		if retry[src] && item.review.Recheck.IsZero() {
+			item.review.Reviewed = now
+			item.review.Recheck = now.Add(feedquality.RecheckDelay)
+		} else {
+			item.review = item.review.Complete(round, passed, tested, now)
+		}
 		inventory[src] = item
 	}
 	return partial
@@ -151,7 +201,7 @@ func (p qualityPlan) commit(inventory map[string]sourceInventory, health map[str
 // never add a second strike for the same subscription refresh.
 func restoreRecovered(inventory map[string]sourceInventory, health map[string]healthSample, policy nodePolicy, since time.Time) {
 	for id, item := range inventory {
-		if item.review.LowRounds == 0 || item.failures != 0 || item.review.Reviewed.Before(since) {
+		if !item.review.Deferred() || item.failures != 0 || item.review.Reviewed.Before(since) {
 			continue
 		}
 		tested, passed := 0, 0
@@ -168,6 +218,7 @@ func restoreRecovered(inventory map[string]sourceInventory, health map[string]he
 		}
 		if tested > 0 && !feedquality.Poor(passed, tested) {
 			item.review.LowRounds = 0
+			item.review.Recheck = time.Time{}
 			inventory[id] = item
 		}
 	}
@@ -179,7 +230,7 @@ func deferredBySources(ids []string, inventory map[string]sourceInventory) bool 
 		return false
 	}
 	for _, id := range ids {
-		if inventory[id].review.LowRounds == 0 {
+		if !inventory[id].review.Deferred() {
 			return false
 		}
 	}

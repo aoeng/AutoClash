@@ -22,33 +22,62 @@ type groupState struct {
 	Node   *selection.Candidate  `json:"node,omitempty"`
 	Nodes  []selection.Candidate `json:"nodes,omitempty"`
 	Manual bool                  `json:"manual,omitempty"`
+	owners map[string][]string   // Shared, read-only source IDs for eligible standbys.
 }
 
 type groupPlan struct {
 	states    []groupState
 	members   map[routing.Group][]string
 	outbounds []core.Outbound
+	scores    map[string]float64
 }
 
 func planGroups(snapshot *recoverySnapshot, nodes []session.SourceNodes, outbounds []core.Outbound, rules []routing.Rule, round, gameRegion string, now time.Time, proxyOnly bool, policies ...nodePolicy) groupPlan {
+	return planGroupsWithHealth(nil, snapshot, nodes, outbounds, rules, round, gameRegion, now, proxyOnly, policies...)
+}
+
+// A live session has the full recent history, even when the persisted
+// checkpoint has room for only a couple of observations per node.
+func planGroupsWithHealth(health map[string]healthSample, snapshot *recoverySnapshot, nodes []session.SourceNodes, outbounds []core.Outbound, rules []routing.Rule, round, gameRegion string, now time.Time, proxyOnly bool, policies ...nodePolicy) groupPlan {
 	var policy nodePolicy
 	if len(policies) > 0 {
 		policy = policies[0]
 	}
 	plan := groupPlan{members: make(map[routing.Group][]string)}
 	var candidates []selection.Candidate
-	samples := make(map[string]*recoveryHTTPS)
-	if snapshot != nil {
-		candidates = cachedCandidates(snapshot, nodes, snapshot.Network, round, now)
-		for _, node := range snapshot.Nodes {
-			if id, ok := recoveryFingerprint(node); ok {
-				samples[id] = node.HTTPS
-			}
-		}
-	}
 	usable := make(map[string]bool)
 	for _, item := range outbounds {
 		usable[item.Name] = true
+	}
+	samples := make(map[string]*recoveryHTTPS)
+	owners := make(map[string][]string)
+	if snapshot != nil {
+		candidates = cachedCandidates(snapshot, nodes, snapshot.Network, round, now)
+		scores := make(map[string]float64, len(candidates))
+		var hasHistory bool
+		for _, node := range snapshot.Nodes {
+			if node.HTTPS == nil || !freshSample(node.HTTPS.At, now) {
+				continue
+			}
+			id, ok := recoveryFingerprint(node)
+			if !ok || !usable[id] || policy.Blocked[id] {
+				continue
+			}
+			samples[id], owners[id] = node.HTTPS, node.SourceIDs
+			var history []measurementSample
+			if sample, ok := health[id]; ok {
+				history = sample.history
+			} else if node.Schedule != nil {
+				history = node.Schedule.History
+			}
+			score, known := stabilityScore(node.HTTPS, history, now)
+			scores[id] = score
+			hasHistory = hasHistory || known
+		}
+		// Compare every pair on the same scale, including new arrivals.
+		if hasHistory {
+			plan.scores = scores
+		}
 	}
 	gameUDP := needsGameUDP(rules)
 	used := make(map[string]bool)
@@ -56,7 +85,7 @@ func planGroups(snapshot *recoverySnapshot, nodes []session.SourceNodes, outboun
 		if proxyOnly && group != routing.GroupProxy {
 			continue
 		}
-		state := groupState{Group: group}
+		state := groupState{Group: group, owners: owners}
 		for _, candidate := range candidates {
 			if !usable[candidate.ID] || policy.Blocked[candidate.ID] {
 				continue
@@ -94,6 +123,9 @@ func planGroups(snapshot *recoverySnapshot, nodes []session.SourceNodes, outboun
 			}
 			if group == routing.GroupDownload && left.DownloadBPS != right.DownloadBPS {
 				return left.DownloadBPS > right.DownloadBPS
+			}
+			if x, y := plan.scores[a.ID], plan.scores[b.ID]; x != y {
+				return x > y
 			}
 			if a.RecentSuccessRate != b.RecentSuccessRate {
 				return a.RecentSuccessRate > b.RecentSuccessRate
@@ -266,7 +298,7 @@ func (a *adaptiveSession) choose(plan groupPlan, current []groupState, game bool
 		}
 		incumbent := &next.Nodes[position]
 		hold := a.holds[next.Group]
-		if previous.Manual || next.Group == routing.GroupGame && game || !a.better(next.Group, next.Node, incumbent) {
+		if previous.Manual || next.Group == routing.GroupGame && game || !a.better(next.Group, next.Node, incumbent, plan.scores) {
 			hold.challenger, hold.observations = "", 0
 		} else if a.freshObservation(next.Group, next.Node.ID, observed) {
 			if hold.challenger != next.Node.ID {
@@ -310,7 +342,7 @@ func (a *adaptiveSession) freshObservation(group routing.Group, id string, obser
 	return ok
 }
 
-func (a *adaptiveSession) better(group routing.Group, candidate, incumbent *selection.Candidate) bool {
+func (a *adaptiveSession) better(group routing.Group, candidate, incumbent *selection.Candidate, scores map[string]float64) bool {
 	if candidate == nil || candidate.ID == incumbent.ID {
 		return false
 	}
@@ -326,6 +358,9 @@ func (a *adaptiveSession) better(group routing.Group, candidate, incumbent *sele
 			return left.UDP.Received > right.UDP.Received
 		}
 		return left.UDP.Latency+left.UDP.Jitter+15 < right.UDP.Latency+right.UDP.Jitter
+	}
+	if scores != nil {
+		return scores[candidate.ID] >= scores[incumbent.ID]+stabilityMargin
 	}
 	return candidate.RecentSuccessRate >= incumbent.RecentSuccessRate+0.15 ||
 		candidate.RecentSuccessRate >= incumbent.RecentSuccessRate && candidate.LatencyMillis+25 < incumbent.LatencyMillis

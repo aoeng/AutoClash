@@ -144,10 +144,11 @@ func measureNodes(ctx context.Context, sources []source, binary string, cache st
 const sampleHistoryLimit = 10
 
 type measurementSample struct {
-	At      time.Time `json:"at"`
-	Passed  bool      `json:"passed"`
-	Latency int       `json:"latency_ms"`
-	Failure string    `json:"failure,omitempty"`
+	At               time.Time `json:"at"`
+	Passed           bool      `json:"passed"`
+	Latency          int       `json:"latency_ms"`
+	Failure          string    `json:"failure,omitempty"`
+	ConfirmedFailure bool      `json:"confirmed_failure,omitempty"`
 }
 
 func appendSample(history []measurementSample, entry measurementSample) []measurementSample {

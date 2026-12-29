@@ -633,7 +633,6 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
       if (idle) {
         if (!_cancelMeasurement) _nextIdleSync = DateTime.now().add(idleDelay);
       }
-      _measurementHelper = null;
       if (process != null) {
         try {
           await process.stdin.close();
@@ -642,6 +641,7 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
         }
         await process.exitCode;
       }
+      _measurementHelper = null;
     }
   }
 
@@ -874,9 +874,28 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   }
 
   Future<void> _start(int generation, {bool resume = false}) async {
+    _armDeadline();
     cancelMeasurement();
-    await _measurementTask;
-    await _check;
+    final task = _measurementTask;
+    if (task != null) {
+      // Closing stdin normally cancels the offline --measure helper. If a
+      // probe stalls, stop only that process, then wait for exit before
+      // opening a session. The resident/TUN link has a separate lifecycle.
+      final stop = Timer(const Duration(milliseconds: 500), () {
+        if (!_disposed &&
+            generation == _generation &&
+            identical(task, _measurementTask) &&
+            _cancelMeasurement) {
+          _measurementHelper?.kill();
+        }
+      });
+      try {
+        await task;
+      } finally {
+        stop.cancel();
+      }
+    }
+    if (_useTun) await _check;
     // Let a cancelled launch close its own pipe before starting a new one.
     if (_opening case final previous?) {
       try {

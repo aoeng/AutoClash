@@ -89,7 +89,7 @@ func TestPoolsPrioritizePrimaryEvenWhenManuallySelected(t *testing.T) {
 	}
 	group := groupState{Group: routing.GroupProxy, Node: &nodes[35], Nodes: nodes, Manual: true}
 	p := poolFor(group)
-	if p.primary != nodes[35].ID || len(p.hot) != 3 || len(p.candidates) != 24 || slices.Contains(p.hot, p.primary) {
+	if p.primary != nodes[35].ID || len(p.hot) != 3 || len(p.candidates) != 16 || slices.Contains(p.hot, p.primary) {
 		t.Fatal("invalid standby tiers")
 	}
 	options := probeOptions{ranks: poolRanks([]groupState{group}), reduced: true}
@@ -139,11 +139,14 @@ func TestFastRecoveryRequiresVerifiedAlternative(t *testing.T) {
 	}
 	result := checkResult{group: group.Group, primary: "slow", round: "r", started: now}
 	var hits atomic.Int32
-	checked := verifyPool(t.Context(), result, poolFor(group), func(_ context.Context, id string) bool {
-		if id == "slow" {
-			hits.Add(1)
-		}
-		return id == "ok"
+	checked := verifyPool(t.Context(), result, poolFor(group), func(ctx context.Context, id string) bool {
+		_, ok, _ := verifyTargets(ctx, time.Second, func(context.Context, string, time.Duration) (int, bool, error) {
+			if id == "slow" {
+				hits.Add(1)
+			}
+			return 10, id == "ok", nil
+		})
+		return ok
 	})
 	if hits.Load() != 2 || checked.replacement != "ok" {
 		t.Fatal("must confirm failure and standby")
