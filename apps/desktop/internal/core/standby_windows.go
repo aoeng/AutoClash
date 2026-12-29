@@ -3,10 +3,8 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -143,31 +141,11 @@ func (s *tunnelStandby) create(binary string) (*adapterLease, error) {
 		a.remove()
 		return nil, errors.New("invalid Wintun identity")
 	}
-	if os.Getenv("AUTOCLASH_CASE") == "tuned" {
-		fmt.Printf("timing prepared disabled=%t\n", a.disableAutoIPv4())
-	}
 	// Windows supplies link-local IPv6 and may report site-local DNS
 	// placeholders even before the very first Wintun session.
 	// An unknown baseline only disables standby for this adapter.
 	a.reusable = a.checkInterface(true) == "" && a.checkAddresses() == ""
 	return a, nil
-}
-
-// Disable delayed IPv4 autoconfiguration only on the just-created
-// Wintun device. The system's physical interfaces are never modified.
-func (a *adapterLease) disableAutoIPv4() bool {
-	row := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: a.luid}
-	if a.luid == 0 || windows.GetIpInterfaceEntry(&row) != nil || row.InterfaceLuid != a.luid {
-		return false
-	}
-	if row.LinkLocalAddressBehavior == 0 {
-		return true
-	}
-	row.SitePrefixLength = 0         // required by SetIpInterfaceEntry for IPv4
-	row.LinkLocalAddressBehavior = 0 // LinkLocalAlwaysOff
-	proc := windows.NewLazySystemDLL("iphlpapi.dll").NewProc("SetIpInterfaceEntry")
-	status, _, _ := proc.Call(uintptr(unsafe.Pointer(&row)))
-	return status == 0 && windows.GetIpInterfaceEntry(&row) == nil && row.LinkLocalAddressBehavior == 0
 }
 
 var errAdapterStillPresent = errors.New("TUN adapter removal not confirmed")
@@ -277,8 +255,23 @@ func (a *adapterLease) clean() string {
 	return ""
 }
 
-// Windows can regenerate its own IPv6 link-local address on every session.
-// Check both origins rather than allowing arbitrary link-local addresses.
+// Windows may add an IPv4 link-local address after the session has been
+// down for several seconds. Accept only OS-generated link-local addresses,
+// never a manually assigned address even if it uses the same prefix.
+func automaticLinkLocal(row *windows.MibUnicastIpAddressRow) bool {
+	if row.PrefixOrigin != windows.IpPrefixOriginWellKnown || row.SuffixOrigin != windows.IpSuffixOriginLinkLayerAddress {
+		return false
+	}
+	switch row.Address.Family {
+	case windows.AF_INET:
+		v4 := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address))
+		return row.OnLinkPrefixLength == 16 && netip.AddrFrom4(v4.Addr).IsLinkLocalUnicast()
+	case windows.AF_INET6:
+		return netip.AddrFrom16(row.Address.Addr).IsLinkLocalUnicast()
+	}
+	return false
+}
+
 func (a *adapterLease) checkAddresses() string {
 	var ips *windows.MibUnicastIpAddressTable
 	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &ips) != nil {
@@ -289,16 +282,8 @@ func (a *adapterLease) checkAddresses() string {
 		if row.InterfaceLuid != a.luid {
 			continue
 		}
-		if row.Address.Family == windows.AF_INET {
-			ip := netip.AddrFrom4((*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)).Addr)
-			return fmt.Sprintf("ipv4_local_%t_prefix_%d_suffix_%d_bits_%d", ip.IsLinkLocalUnicast(), row.PrefixOrigin, row.SuffixOrigin, row.OnLinkPrefixLength)
-		}
-		ip := netip.AddrFrom16(row.Address.Addr)
-		if row.Address.Family != windows.AF_INET6 || !ip.IsLinkLocalUnicast() {
-			return "ipv6_configured"
-		}
-		if row.PrefixOrigin != windows.IpPrefixOriginWellKnown || row.SuffixOrigin != windows.IpSuffixOriginLinkLayerAddress {
-			return "ipv6_origin"
+		if !automaticLinkLocal(&row) {
+			return "configured_ip"
 		}
 	}
 	return ""
