@@ -10,6 +10,17 @@ import (
 	"autoclash/apps/desktop/internal/routing"
 )
 
+func TestProbeOnlyRejectsUnmatchedTraffic(t *testing.T) {
+	data, err := Generate(Config{SelectorName: "sample", ProbeOnly: true, SystemProxyPort: 12345})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg document
+	if yaml.Unmarshal(data, &cfg) != nil || !slices.Equal(cfg.Rules, []string{"MATCH,sample", "MATCH,REJECT"}) {
+		t.Fatal("an unsupported probe could fall back to DIRECT")
+	}
+}
+
 func TestGenerateGroupedDomainRules(t *testing.T) {
 	data, err := Generate(Config{
 		SelectorName: "AutoClash", Grouped: true,

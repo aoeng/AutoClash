@@ -50,6 +50,33 @@ func TestControlClientSelectProxy(t *testing.T) {
 	}
 }
 
+func TestSelectUDPRequiresMatchingCapableOutlet(t *testing.T) {
+	for _, sample := range []struct {
+		reply string
+		want  bool
+	}{
+		{`{"now":"a","udp":true}`, true},
+		{`{"now":"a","udp":false}`, false},
+		{`{"now":"a"}`, false},
+		{`{"now":"b","udp":true}`, false},
+		{`{"now":"DIRECT","udp":true}`, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			_, _ = io.WriteString(w, sample.reply)
+		}))
+		client := NewControlClient(server.URL, "")
+		ok := client.SelectUDP(t.Context(), "test", "a")
+		server.Close()
+		if ok != sample.want {
+			t.Errorf("unexpected UDP selection for %s", sample.reply)
+		}
+	}
+}
+
 func TestControlClientDelay(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("url") == "" || r.URL.Query().Get("timeout") == "" {

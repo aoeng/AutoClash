@@ -64,6 +64,19 @@ func (c *ControlClient) SelectedProxy(ctx context.Context, group string) (string
 	return proxy.Now, err
 }
 
+// SelectUDP checks the live selector, not merely the subscription hint.
+// An unsupported or stale selection must never be credited with a reply.
+func (c *ControlClient) SelectUDP(ctx context.Context, group, name string) bool {
+	if name == "" || name == "DIRECT" || c.SelectProxy(ctx, group, name) != nil {
+		return false
+	}
+	var selected struct {
+		Now string `json:"now"`
+		UDP bool   `json:"udp"`
+	}
+	return c.getJSON(ctx, "/proxies/"+url.PathEscape(group), &selected) == nil && selected.Now == name && selected.UDP
+}
+
 type Activity struct {
 	Upload, Download int64
 	Bytes            int64

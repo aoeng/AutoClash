@@ -103,6 +103,7 @@ try {
         Invoke-CheckedTests './cmd/autoclash-proxy' @(
             'TestQuickRecoveryKeepsFullInventoryAndRespectsPolicy','TestQuickRecoveryRejectsStaleOrInvalidSelections',
             'TestOfflineRefreshPreservesOnlyHealthyLiveChoices','TestQuickRecoveryCancelsSlowBackups',
+            'TestQuickRecoveryUsesPinnedBackupWhenPrimaryStalls',
             'TestFirstWaveDefersUnresolvedWithoutFailure','TestRescueUsesNewNodesAndStopsOnConnect'
         )
     }

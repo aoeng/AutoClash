@@ -132,7 +132,7 @@ func TestCloudPublicNodeSample(t *testing.T) {
 			break
 		}
 		check, stop := context.WithTimeout(ctx, 4*time.Second)
-		if engine.Client.SelectProxy(check, groupName, id) == nil {
+		if engine.Client.SelectUDP(check, groupName, id) {
 			udpTested++
 			udp := measureSTUN(check, engine)
 			replies += udp.Received

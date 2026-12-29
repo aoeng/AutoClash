@@ -131,6 +131,38 @@ func TestOfflineRefreshPreservesOnlyHealthyLiveChoices(t *testing.T) {
 	}
 }
 
+func TestQuickRecoveryUsesPinnedBackupWhenPrimaryStalls(t *testing.T) {
+	nodes := []selection.Candidate{{ID: "main"}, {ID: "backup"}, {ID: "game"}}
+	plan := groupPlan{states: []groupState{
+		{Node: &nodes[0], Nodes: nodes[:2]},
+		{Node: &nodes[2], Nodes: nodes[2:]},
+	}}
+	rows := make(map[string]recoveryCandidate)
+	for _, node := range nodes {
+		rows[node.ID] = recoveryCandidate{node: subscription.RuntimeNode{Node: subscription.Node{Fingerprint: node.ID}}}
+	}
+	canceled := make(chan error, 1)
+	pinned := pinQuickCandidates(t.Context(), plan, rows, func(ctx context.Context, node subscription.RuntimeNode) bool {
+		switch node.Node.Fingerprint {
+		case "main":
+			<-ctx.Done()
+			canceled <- ctx.Err()
+			return false
+		case "game":
+			// A ready ordinary backup cannot cancel the last game candidate.
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+		return true
+	})
+	if len(pinned) != 2 || <-canceled != context.Canceled {
+		t.Fatal("stalled primary blocked recovery or canceled an uncovered group")
+	}
+}
+
 func TestQuickRecoveryCancelsSlowBackups(t *testing.T) {
 	nodes := []selection.Candidate{{ID: "main"}, {ID: "slow"}, {ID: "fast"}}
 	plan := groupPlan{states: []groupState{{Node: &nodes[0], Nodes: nodes}}}

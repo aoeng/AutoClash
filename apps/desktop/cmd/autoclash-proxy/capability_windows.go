@@ -64,7 +64,7 @@ func measureCapabilities(ctx context.Context, engine *core.Process, outcome sess
 		}
 		emit(measurement{Stage: "udp", Completed: int64(index), Total: len(ids)})
 		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		if engine.Client.SelectProxy(probeCtx, groupName, id) == nil {
+		if engine.Client.SelectUDP(probeCtx, groupName, id) {
 			udp := measureSTUN(probeCtx, engine)
 			results[id] = capabilities{UDP: udp}
 		}

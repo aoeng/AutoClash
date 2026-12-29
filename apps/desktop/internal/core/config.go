@@ -181,7 +181,9 @@ func Generate(config Config) ([]byte, error) {
 	}
 	if config.ProbeOnly {
 		document.Authentication = []string{"probe:" + config.ProbeKey}
-		document.Rules = []string{"MATCH," + config.SelectorName}
+		// Mihomo skips an unsupported UDP selector. Never score a successful
+		// DIRECT fallback as a reply from the candidate in this isolated engine.
+		document.Rules = []string{"MATCH," + config.SelectorName, "MATCH,REJECT"}
 		document.Profile = map[string]bool{"store-selected": false}
 		if config.InterfaceName != "" && len(config.DefaultNameservers) > 0 {
 			document.DNS = dnsSection{Enable: true, DefaultNameserver: nameservers, Nameservers: nameservers}

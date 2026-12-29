@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"autoclash/apps/desktop/internal/core"
@@ -55,19 +56,24 @@ func preferLastSelection(plan groupPlan, request command) {
 // and stop waiting for slow backups as soon as all primaries are ready.
 func pinQuickCandidates(ctx context.Context, plan groupPlan, rows map[string]recoveryCandidate,
 	pin func(context.Context, subscription.RuntimeNode) bool) []core.Outbound {
+	// Each selected group must have a verified, pinned option. A single
+	// backup cannot cover an unrelated game or download group.
+	type choices struct {
+		primary string
+		hot     []string
+	}
+	var groups []choices
 	ids := make(map[string]bool)
 	for _, state := range plan.states {
-		if state.Node != nil {
-			ids[state.Node.ID] = true
+		if state.Node == nil {
+			continue
 		}
-	}
-	waiting := len(ids)
-	for _, state := range plan.states {
-		hot := poolFor(state).hot
-		for _, id := range hot[:min(2, len(hot))] {
-			if _, exists := ids[id]; !exists {
-				ids[id] = false
-			}
+		p := poolFor(state)
+		hot := p.hot[:min(2, len(p.hot))]
+		groups = append(groups, choices{p.primary, hot})
+		ids[p.primary] = true
+		for _, id := range hot {
+			ids[id] = true
 		}
 	}
 	budget, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
@@ -85,17 +91,43 @@ func pinQuickCandidates(ctx context.Context, plan groupPlan, rows map[string]rec
 	}
 	var pinned []core.Outbound
 	var grace <-chan time.Time
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	available := make(map[string]bool, len(ids))
 	for range ids {
 		select {
 		case item := <-ready:
-			if item.Name != "" {
-				pinned = append(pinned, item)
-				if ids[item.Name] {
-					waiting--
-					if waiting == 0 {
-						grace = time.After(75 * time.Millisecond)
-					}
+			if item.Name == "" {
+				continue
+			}
+			pinned = append(pinned, item)
+			if timer != nil {
+				continue
+			}
+			available[item.Name] = true
+			covered, allPrimary := true, true
+			for _, group := range groups {
+				if available[group.primary] {
+					continue
 				}
+				allPrimary = false
+				if !slices.ContainsFunc(group.hot, func(id string) bool { return available[id] }) {
+					covered = false
+					break
+				}
+			}
+			if covered {
+				// Give a preferred route a short head start if only backups resolved.
+				duration := 150 * time.Millisecond
+				if allPrimary {
+					duration = 75 * time.Millisecond
+				}
+				timer = time.NewTimer(duration)
+				grace = timer.C
 			}
 		case <-budget.Done():
 			return pinned
