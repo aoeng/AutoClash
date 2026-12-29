@@ -155,7 +155,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		timingSummary(t, scenario, samples)
 		return
-	case "rapid", "idle1", "idle10", "idle30":
+	case "rapid", "idle1", "idle5", "idle10", "idle30":
 		clientCtx, exit := context.WithCancel(serviceCtx)
 		done := make(chan struct{})
 		warming := time.Now()
