@@ -31,9 +31,21 @@ func TestHostedReconnectTimings(t *testing.T) {
 	kind, _ := windows.UTF16PtrFromString("Meta")
 	guid := md5.Sum([]byte("wintun" + WindowsTunnelDevice))
 	before4, before6 := preferredInterfaces()
+	var borrowed uintptr
+	defer func() {
+		if borrowed != 0 {
+			dll.NewProc("WintunCloseAdapter").Call(borrowed)
+		}
+	}()
 	for i := 0; i < 5; i++ {
 		start := time.Now()
-		h, _, _ := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(&guid[0])))
+		h := borrowed
+		if h == 0 {
+			h, _, _ = dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(&guid[0])))
+			if experimentMode == "lease" {
+				borrowed = h
+			}
+		}
 		if h == 0 {
 			t.Fatal("create failed")
 		}
@@ -49,52 +61,35 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		var code uintptr
 		var row windows.MibUnicastIpAddressRow
+		api.NewProc("InitializeUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
+		row.InterfaceLuid = luid
+		row.DadState = 4
+		row.OnLinkPrefixLength = 30
+		ip := [4]byte{198, 18, 0, 1}
 		switch experimentMode {
-		case "ip", "ipremove":
-			api.NewProc("InitializeUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
-			row.InterfaceLuid = luid
-			row.DadState = 4
-			row.OnLinkPrefixLength = 30
-			*(*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)) = windows.RawSockaddrInet4{Family: windows.AF_INET, Addr: [4]byte{198, 18, 0, 1}}
-			code, _, _ = api.NewProc("CreateUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
-		case "registration", "dns":
-			var actual windows.GUID
-			code, _, _ = api.NewProc("ConvertInterfaceLuidToGuid").Call(uintptr(unsafe.Pointer(&luid)), uintptr(unsafe.Pointer(&actual)))
-			if code != 0 {
-				t.Fatal("GUID lookup")
-			}
-			var cfg struct {
-				Version                         uint32
-				Flags                           uint64
-				Domain, NameServer, SearchList  *uint16
-				Register, Adapter, LLMNR, Query uint32
-				Profile                         *uint16
-			}
-			cfg.Version = 1
-			cfg.Flags = 8
-			if experimentMode == "dns" {
-				cfg.Flags = 2
-				cfg.NameServer, _ = windows.UTF16PtrFromString("")
-			}
-			code, _, _ = api.NewProc("SetInterfaceDnsSettings").Call(uintptr(unsafe.Pointer(&actual)), uintptr(unsafe.Pointer(&cfg)))
-		case "interface":
-			r := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: luid}
-			if windows.GetIpInterfaceEntry(&r) != nil {
-				t.Fatal("no IP options")
-			}
-			r.ForwardingEnabled = 1
-			r.DadTransmits = 0
-			r.SitePrefixLength = 0
-			r.NlMtu = 9000
-			code, _, _ = api.NewProc("SetIpInterfaceEntry").Call(uintptr(unsafe.Pointer(&r)))
+		case "host":
+			row.OnLinkPrefixLength = 32
+		case "skip":
+			row.SkipAsSource = 1
+		case "private":
+			ip = [4]byte{10, 252, 253, 1}
+		case "link":
+			ip = [4]byte{169, 254, 254, 1}
+		}
+		*(*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)) = windows.RawSockaddrInet4{Family: windows.AF_INET, Addr: ip}
+		code, _, _ = api.NewProc("CreateUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
+		if code != 0 {
+			t.Fatal("address failed")
 		}
 		t.Logf("timing same cycle=%d code=%d total_ms=%d", i, code, created.Sub(start).Milliseconds())
 		time.Sleep(180 * time.Millisecond)
-		if experimentMode == "ipremove" {
+		if experimentMode == "lease" {
 			code, _, _ = api.NewProc("DeleteUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
 		}
 		dll.NewProc("WintunEndSession").Call(session)
-		dll.NewProc("WintunCloseAdapter").Call(h)
+		if borrowed == 0 {
+			dll.NewProc("WintunCloseAdapter").Call(h)
+		}
 		x, y := preferredInterfaces()
 		if x != before4 || y != before6 || code != 0 {
 			t.Fatal("invalid control")

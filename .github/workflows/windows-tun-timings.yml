@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [ip, registration, dns, interface, ipremove]
+        mode: [host, link, private, skip, lease]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
