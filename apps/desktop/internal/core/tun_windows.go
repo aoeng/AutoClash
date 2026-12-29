@@ -98,15 +98,26 @@ func (p *Process) TunnelHealthy() bool {
 	return index != 0 && ipv4 == index && (ipv6 == index || ipv6 == 0 && !p.requiresIPv6)
 }
 
-func (p *Process) CloseTunnel() error {
+func (p *Process) CloseTunnel() error { return p.closeTunnel(false) }
+
+// StopTunnel permits a brief standby only after an explicit, clean stop.
+func (p *Process) StopTunnel() error { return p.closeTunnel(true) }
+
+func (p *Process) closeTunnel(standby bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	disabled := false
 	select {
 	case <-p.Done:
 	default:
-		_ = p.SetTunnel(ctx, false)
+		disabled = p.SetTunnel(ctx, false) == nil
 	}
-	p.Close()
+	p.closeEngine()
+	if standby && disabled && p.adapter.park() {
+		p.adapter = nil
+		return nil
+	}
+	p.adapter.destroy()
 	// Windows sometimes removes the adapter asynchronously after the last
 	// Wintun handle closes.
 	for range 50 {

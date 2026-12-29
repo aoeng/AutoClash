@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const leaseKey = "AUTOCLASH_WINTUN_LUID"
+const leaseKey = "CLASH_AUTOCLASH_WINTUN_LUID"
 
 func autoClashAdapter(name string) (*wintun.Adapter, error) {
 	value, managed := os.LookupEnv(leaseKey)

@@ -40,6 +40,7 @@ type Process struct {
 	requiresIPv6   bool
 	startup        TunnelStartup
 	job            windows.Handle
+	adapter        *adapterLease
 	config         Config
 }
 
@@ -92,6 +93,8 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
+	var lease *adapterLease
+	defer func() { lease.destroy() }()
 	if config.ControllerPipe != "" {
 		// Mihomo's default pipe descriptor allows all local users.
 		user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -100,6 +103,14 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 			return nil, err
 		}
 		cmd.Env = append(cmd.Env, "LISTEN_NAMEDPIPE_SDDL=D:P(A;;GA;;;"+user.User.Sid.String()+")")
+		if s, ok := ctx.Value(standbyKey{}).(*tunnelStandby); ok && config.TunnelDevice == WindowsTunnelDevice {
+			lease, err = s.acquire(binary)
+			if err != nil {
+				_ = logs.Close()
+				return nil, err
+			}
+			cmd.Env = append(cmd.Env, leaseEnv+"="+strconv.FormatUint(lease.luid, 10))
+		}
 	}
 	job, err := killOnCloseJob()
 	if err != nil {
@@ -160,6 +171,7 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 		process.Close()
 		return nil, err
 	}
+	process.adapter, lease = lease, nil
 	process.startup.ControlMS = time.Since(launchStarted).Milliseconds()
 	return process, nil
 }
@@ -298,6 +310,11 @@ func (p *Process) waitReady(ctx context.Context) error {
 }
 
 func (p *Process) Close() {
+	p.closeEngine()
+	p.adapter.destroy()
+}
+
+func (p *Process) closeEngine() {
 	p.Client.client.CloseIdleConnections()
 	_ = windows.CloseHandle(p.job)
 	<-p.Done

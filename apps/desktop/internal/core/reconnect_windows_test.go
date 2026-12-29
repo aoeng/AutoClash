@@ -2,15 +2,14 @@ package core
 
 import (
 	"context"
-	"golang.org/x/sys/windows"
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
-	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Exercise the production path only on disposable, hosted Windows VMs.
@@ -30,20 +29,13 @@ func TestHostedReconnectTimings(t *testing.T) {
 	if err != nil || (hold != 0 && hold != 160 && hold != 4000) {
 		t.Fatal("unknown first use duration")
 	}
+	network := "isolated"
+	var generation uint64
+	serviceCtx, release := WithTunnelStandby(t.Context(), func() (string, uint64) { return network, generation })
+	defer release()
+	owner := serviceCtx.Value(standbyKey{}).(*tunnelStandby)
+	var first *adapterLease
 	dir := t.TempDir()
-	if hold != 0 {
-		dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
-		n, _ := windows.UTF16PtrFromString(WindowsTunnelDevice)
-		kind, _ := windows.UTF16PtrFromString("AutoClash")
-		h, _, _ := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), 0)
-		if h == 0 {
-			t.Fatal("create failed")
-		}
-		defer dll.NewProc("WintunCloseAdapter").Call(h)
-		var luid uint64
-		dll.NewProc("WintunGetAdapterLUID").Call(h, uintptr(unsafe.Pointer(&luid)))
-		t.Setenv("AUTOCLASH_WINTUN_LUID", strconv.FormatUint(luid, 10))
-	}
 	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
 	}}
@@ -53,7 +45,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 			mode = "cold"
 		}
 		if !t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			ctx, cancel := context.WithTimeout(serviceCtx, 25*time.Second)
 			defer cancel()
 			start := time.Now()
 			p, err := Launch(ctx, path, dir, Config{Grouped: true, TunnelDevice: WindowsTunnelDevice})
@@ -62,19 +54,35 @@ func TestHostedReconnectTimings(t *testing.T) {
 			}
 			defer func() {
 				stop := time.Now()
-				if p.CloseTunnel() != nil || TunnelReady() {
+				a := p.adapter
+				if t.Failed() {
+					_ = p.CloseTunnel()
+					return
+				}
+				if p.StopTunnel() != nil || TunnelReady() {
 					t.Error("disable failed")
 				}
-				if hold != 0 {
-					a, err := net.InterfaceByName(WindowsTunnelDevice)
-					if err != nil {
-						t.Fatal("missing adapter")
-					}
-					ips, _ := a.Addrs()
-					t.Logf("timing %s ips=%d flags=%d", mode, len(ips), a.Flags)
+				select {
+				case <-p.Done:
+				default:
+					t.Error("process retained")
+				}
+				owner.mu.Lock()
+				defer owner.mu.Unlock()
+				if a == nil {
+					t.Fatal("no lease")
+				}
+				reason := a.clean()
+				if a != owner.idle || reason != "" {
+					t.Errorf("timing same refused=%s", reason)
 				}
 				t.Logf("timing %s cycle=%d stop_ms=%d", mode, i, time.Since(stop).Milliseconds())
 			}()
+			if i == 0 {
+				first = p.adapter
+			} else if p.adapter != first {
+				t.Fatal("unexpected adapter replacement")
+			}
 			if p.StartTunnel(ctx) != nil || !p.TunnelHealthy() {
 				t.Fatal("enable failed")
 			}
@@ -91,7 +99,54 @@ func TestHostedReconnectTimings(t *testing.T) {
 				time.Sleep(time.Duration(hold) * time.Millisecond)
 			}
 		}) {
-			break
+			return
 		}
 	}
+
+	// Invalidate a healthy lease, stop a running engine unexpectedly and
+	// check expiration separately. Always wait for actual device removal.
+	removed := func() {
+		t.Helper()
+		until := time.Now().Add(4 * time.Second)
+		for time.Now().Before(until) {
+			if _, err := net.InterfaceByName(WindowsTunnelDevice); err != nil && !TunnelReady() {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("adapter not removed")
+	}
+	if hold == 0 {
+		time.Sleep(standbyLifetime + 100*time.Millisecond)
+		removed()
+		t.Log("timing same expired=1")
+		return
+	}
+	if hold == 160 {
+		network = "changed"
+	} else {
+		generation++
+	}
+	p, err := Launch(serviceCtx, path, dir, Config{Grouped: true, TunnelDevice: WindowsTunnelDevice})
+	if err != nil {
+		t.Fatal("launch failed")
+	}
+	defer func() {
+		if p != nil {
+			_ = p.CloseTunnel()
+		}
+	}()
+	if p.adapter == nil || p.adapter == first || first.handle != 0 || p.StartTunnel(serviceCtx) != nil || !p.TunnelHealthy() {
+		t.Fatal("stale lease")
+	}
+	if windows.TerminateJobObject(p.job, 1) != nil {
+		t.Fatal("termination failed")
+	}
+	<-p.Done
+	if p.StopTunnel() != nil {
+		t.Fatal("disable failed")
+	}
+	p = nil
+	removed()
+	t.Log("timing same invalidated=1 crash=1")
 }
