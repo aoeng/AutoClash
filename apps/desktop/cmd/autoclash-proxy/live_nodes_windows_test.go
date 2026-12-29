@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
@@ -19,7 +17,7 @@ import (
 // traffic, raw provider data, logs of transport errors or persistent cache.
 func TestCloudPublicNodeSample(t *testing.T) {
 	binary := os.Getenv("AUTOCLASH_SAMPLE_ENGINE")
-	if binary == "" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_REPOSITORY") != "aoeng/AutoClash" || os.Getenv("AUTOCLASH_RUNNER") != "github-hosted" {
+	if binary == "" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" {
 		t.Skip("manual hosted lab only")
 	}
 	path := capturePhysical()
@@ -128,58 +126,6 @@ func TestCloudPublicNodeSample(t *testing.T) {
 			stop()
 		}
 	}
-	type target struct {
-		name, host string
-		port       uint16
-		timeout    time.Duration
-	}
-	targets := []target{{"primary", stunHost, stunPort, stunTimeout}, {"alternate", "stun.l.google.com", 19302, 1200 * time.Millisecond}}
-	for _, dst := range targets {
-		call, done := context.WithTimeout(ctx, 5*time.Second)
-		addresses, err := path.pinAddresses(call, dst.host)
-		if err == nil && len(addresses) > 0 {
-			ip := addresses[0].Unmap().String()
-			raw, err := path.dial(call, "udp4", net.JoinHostPort(ip, strconv.Itoa(int(dst.port))))
-			if err == nil {
-				result := exchangeSTUN(call, raw, nil, dst.port, time.Second, &stunTrace{})
-				raw.Close()
-				t.Logf("metric direct_%s_received %d", dst.name, result.Received)
-			}
-			if dst.name == "primary" {
-				targets = append(targets, target{"literal", ip, dst.port, 1500 * time.Millisecond})
-			}
-		}
-		done()
-	}
-	type stats struct{ associated, sent, packets, invalid, timeouts, errors, received, passed int }
-	reports := make(map[string]*stats)
-	run := func(prefix string) {
-		for _, dst := range targets {
-			call, done := context.WithTimeout(ctx, 5*time.Second)
-			m, tr := probeSTUN(call, engine, dst.host, dst.port, dst.timeout)
-			done()
-			key := prefix + "_" + dst.name
-			if reports[key] == nil {
-				reports[key] = &stats{}
-			}
-			d := reports[key]
-			d.associated += tr.associated
-			d.sent += tr.sent
-			d.packets += tr.packets
-			d.invalid += tr.invalid
-			d.timeouts += tr.timeouts
-			d.errors += tr.readErrors
-			d.received += m.Received
-			if m.Received >= 2 {
-				d.passed++
-			}
-		}
-	}
-	if engine.Client.SelectProxy(ctx, groupName, "DIRECT") == nil {
-		if now, err := engine.Client.SelectedProxy(ctx, groupName); err == nil && now == "DIRECT" {
-			run("control")
-		}
-	}
 	udpTested, udpPassed, replies, bestUDP := 0, 0, 0, int64(0)
 	for _, id := range usable {
 		if udpTested >= 3 {
@@ -188,8 +134,7 @@ func TestCloudPublicNodeSample(t *testing.T) {
 		check, stop := context.WithTimeout(ctx, 4*time.Second)
 		if engine.Client.SelectUDP(check, groupName, id) {
 			udpTested++
-			run("node")
-			udp := measureSTUN(ctx, engine)
+			udp := measureSTUN(check, engine)
 			replies += udp.Received
 			if udp.Received >= 2 {
 				if udpPassed == 0 || udp.Latency < bestUDP {
@@ -199,11 +144,6 @@ func TestCloudPublicNodeSample(t *testing.T) {
 			}
 		}
 		stop()
-	}
-	for key, s := range reports {
-		for metric, v := range map[string]int{"associated": s.associated, "sent": s.sent, "packets": s.packets, "invalid": s.invalid, "timeouts": s.timeouts, "read_errors": s.errors, "received": s.received, "passed": s.passed} {
-			t.Logf("metric %s_%s %d", key, metric, v)
-		}
 	}
 	t.Logf("metric https_verified %d", len(delays))
 	t.Logf("metric udp_tested %d", udpTested)

@@ -15,9 +15,9 @@ import (
 	"autoclash/apps/desktop/internal/routing"
 )
 
-// Terminate SOCKS5 UDP associations locally. The responder never forwards
-// a datagram and ignores any destination other than its synthetic fixture.
-func socksUDPResponder(t *testing.T, respond func([]byte) []byte) int {
+// The fixture terminates a single loopback SOCKS5 UDP association. It never
+// forwards a packet. Only the synthetic game destination has a response.
+func gameResponder(t *testing.T) (int, []byte) {
 	t.Helper()
 	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -29,6 +29,7 @@ func socksUDPResponder(t *testing.T, respond func([]byte) []byte) int {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = udp.Close() })
+	target := []byte{0, 0, 0, 1, 198, 51, 100, 17, 0x69, 0x87}
 	go func() {
 		for {
 			conn, err := tcp.Accept()
@@ -70,32 +71,21 @@ func socksUDPResponder(t *testing.T, respond func([]byte) []byte) int {
 			if err != nil {
 				return
 			}
-			if reply := respond(b[:n]); len(reply) > 0 {
-				_, _ = udp.WriteToUDP(reply, from)
+			if n != len(target)+96 || !bytes.Equal(b[:len(target)], target) {
+				continue
 			}
+			seq := b[len(target)]
+			switch {
+			case seq == 5 || seq == 10 || seq == 11 || seq == 12:
+				continue
+			case seq >= 1 && seq <= 10:
+				time.Sleep(time.Duration(40+40*(seq%2)) * time.Millisecond)
+			}
+			b[n-1] = 0x7e
+			_, _ = udp.WriteToUDP(b[:n], from)
 		}
 	}()
-	return tcp.Addr().(*net.TCPAddr).Port
-}
-
-func gameResponder(t *testing.T) (int, []byte) {
-	t.Helper()
-	target := []byte{0, 0, 0, 1, 198, 51, 100, 17, 0x69, 0x87}
-	port := socksUDPResponder(t, func(b []byte) []byte {
-		if len(b) != len(target)+96 || !bytes.Equal(b[:len(target)], target) {
-			return nil
-		}
-		seq := b[len(target)]
-		switch {
-		case seq == 5 || seq == 10 || seq == 11 || seq == 12:
-			return nil
-		case seq >= 1 && seq <= 10:
-			time.Sleep(time.Duration(40+40*(seq%2)) * time.Millisecond)
-		}
-		b[len(b)-1] = 0x7e
-		return b
-	})
-	return port, target
+	return tcp.Addr().(*net.TCPAddr).Port, target
 }
 
 func TestGameUDPWeakLink(t *testing.T) {

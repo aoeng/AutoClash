@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [raw, session, after, reuse, control]
+        mode: [iponly, dns, routes, local, leases]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
