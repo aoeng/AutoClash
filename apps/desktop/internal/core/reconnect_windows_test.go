@@ -2,9 +2,11 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"net"
-	"net/http"
+	"path/filepath"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 	"os"
 	"strings"
 	"testing"
@@ -30,12 +32,27 @@ func TestHostedReconnectTimings(t *testing.T) {
 	dir := t.TempDir()
 	// Windows' first ever reconnect can differ from later reconnects.
 	// Compare it on fresh machines, not against a warmed up third request.
-	devices := []string{a, a, b, a, b, b, a, a}
 	first := os.Getenv("AUTOCLASH_FIRST_RECONNECT")
-	if first == "alternate" {
-		devices[1] = b
+	devices := []string{a, a, a, a, a, a}
+	if strings.HasPrefix(first, "alternate") {
+		devices = []string{a, b, a, b, a, b}
 	}
-	devices = []string{a, a, a, a, a, a}
+	if strings.HasPrefix(first, "prepare") {
+		start := time.Now()
+		temporary := "AutoClash Setup"
+		dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
+		n, _ := windows.UTF16PtrFromString(temporary)
+		kind, _ := windows.UTF16PtrFromString("Meta")
+		handle, _, err := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), 0)
+		if handle == 0 {
+			t.Fatal("prepare failed", err)
+		}
+		dll.NewProc("WintunCloseAdapter").Call(handle)
+		t.Logf("timing cold preparation_ms=%d", time.Since(start).Milliseconds())
+		if first != "preparefast_dns" {
+			time.Sleep(5 * time.Second)
+		}
+	}
 	var previous string
 	for i, name := range devices {
 		mode := "cold"
@@ -60,12 +77,6 @@ func TestHostedReconnectTimings(t *testing.T) {
 			}
 			launched := time.Now()
 			toggle := p.SetTunnel
-			if strings.HasPrefix(first, "patch") {
-				toggle = func(ctx context.Context, on bool) error {
-					payload, _ := json.Marshal(map[string]map[string]bool{"tun": {"enable": on, "auto-route": on, "auto-detect-interface": on}})
-					return p.Client.request(ctx, http.MethodPatch, "/configs", payload, nil)
-				}
-			}
 			defer func() {
 				stop := time.Now()
 				if toggle(ctx, false) != nil {
@@ -157,6 +168,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 					t.Fatal("DNS failed")
 				}
 				time.Sleep(160 * time.Millisecond)
+				if strings.HasPrefix(first, "hold") {
+					time.Sleep(5 * time.Second)
+				}
 			}
 			t.Logf("timing %s launch_ms=%d enable_ms=%d routes_ms=%d total_ms=%d", mode,
 				launched.Sub(start).Milliseconds(), applied.Sub(launched).Milliseconds(),
