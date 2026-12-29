@@ -1,14 +1,26 @@
 name: Windows TUN timings
 on:
+  workflow_dispatch:
+    inputs:
+      long_idle:
+        description: Add 10 and 30 minute runs to the one-minute idle check
+        type: boolean
+        default: true
   push:
     branches: [ci/tun-timings]
 
 permissions:
   contents: read
+
 jobs:
-  check:
+  profile:
+    if: github.repository == 'aoeng/AutoClash' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/tun-timings')
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [idle1, idle3, idle5, idle10, idle12]
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: ${{ startsWith(matrix.scenario, 'idle') && 50 || 20 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,47 +28,30 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/desktop/go.mod
-          cache-dependency-path: apps/desktop/go.sum
-      - name: Verify the standby harness against a pure address test
+          cache-dependency-path: |
+            apps/desktop/mobile/go.sum
+            apps/desktop/go.sum
+      - name: Prepare verified engine and driver
         shell: pwsh
+        run: ./scripts/build-windows.ps1 -RuntimeOnly
+      - name: Compare consecutive tunnel lifecycles
+        shell: pwsh
+        working-directory: apps/desktop
+        env:
+          AUTOCLASH_RUNNER: ${{ runner.environment }}
+          AUTOCLASH_TIMING_CASE: '${{ matrix.scenario }}'
+          AUTOCLASH_TIMING_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
         run: |
-          $suite=Join-Path $env:RUNNER_TEMP 'standby.test.exe'
-          Push-Location apps/desktop
-          go test -c -o $suite ./internal/core
-          Pop-Location
-          $Name="TestStandbyOnlyAllowsAutomaticLinkLocal"
-          $output=@(& $suite -test.v "-test.run=^$Name$" -test.timeout=190m 2>&1)
-          Write-Host "Previous shell form exit $LASTEXITCODE"
-          $output | Select-Object -First 3 | ForEach-Object { Write-Host $_ }
-          function Invoke-IdleCheck([string]$TestName) {
-              $check = @{started=$false; passed=$false}
-              $pattern = '^' + $TestName + '$'
-              Push-Location "./apps/desktop"
-              try {
-                  # Stream test2json events so samples are taken while Wintun is idle.
-                  # Use the explicit per-test result, never the package exit code alone.
-                  & go test -json -count=1 '-timeout=190m' -run $pattern ./internal/core | ForEach-Object {
-                      $eventData = ConvertFrom-Json -InputObject $_
-                      if ($eventData.Test -eq $TestName) {
-                          if ($eventData.Action -eq 'run') { $check.started = $true }
-                          if ($eventData.Action -eq 'pass') { $check.passed = $true }
-                          if ($eventData.Action -in 'run','skip','pass','fail') {
-                              Write-Host "$TestName $($eventData.Action)"
-                          }
-                          if ($eventData.Action -eq 'output') {
-                              $line = $eventData.Output.Trim()
-                              if ($line -match '^idle_sample ([0-9]+)$') { Write-IdleSample ([long]$Matches[1]) }
-                              elseif ($line -match '^metric ([a-z_]+) ([0-9]+)$') {
-                                  $metrics[$Matches[1]] = [long]$Matches[2]
-                                  Write-Host $Matches[0]
-                              }
-                              elseif ($line -match 'idle_standby_windows_test.go:[0-9]+: [a-zA-Z0-9 -]+$') { Write-Host $Matches[0] }
-                          }
-                      }
-                  }
-                  if ($LASTEXITCODE -or !$check.started -or !$check.passed) {
-                      throw "Incomplete $TestName (exit=$LASTEXITCODE, started=$($check.started), passed=$($check.passed))"
-                  }
-              } finally { Pop-Location }
+          if (Get-Process autoclash,mihomo,autoclash-proxy -ErrorAction SilentlyContinue) { throw 'Existing client' }
+          $timeout = if ($env:AUTOCLASH_TIMING_CASE.StartsWith('idle')) { '35m' } else { '6m' }
+          $result = @(& go test -count=1 -v "-timeout=$timeout" -run '^TestHostedReconnectTimings$' ./internal/core 2>&1)
+          $code = $LASTEXITCODE
+          foreach ($line in $result) {
+            if ($line -match 'timing (cold|same|parallel|prepared|rapid|idle|summary) [a-z0-9_= -]+$') {
+              $Matches[0] | Tee-Object -Variable timing
+              "- $timing" | Add-Content $env:GITHUB_STEP_SUMMARY
+            }
+            if ($line -match '(reconnect_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
+            if ($line -match 'enable failed|DNS failed|launch failed|disable failed') { Write-Host 'Tunnel validation failed' }
           }
-          Invoke-IdleCheck $Name
+          if ($code -or !($result -match '^--- PASS: TestHostedReconnectTimings ')) { throw 'Incomplete timing run' }

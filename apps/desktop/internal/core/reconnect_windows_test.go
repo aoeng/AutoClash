@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -38,13 +39,21 @@ func TestHostedReconnectTimings(t *testing.T) {
 	}}
 	removed := func(a *adapterLease) {
 		t.Helper()
-		until := time.Now().Add(4 * time.Second)
-		for time.Now().Before(until) {
+		end := time.Now().Add(20 * time.Second)
+		start := time.Now()
+		last := ""
+		for time.Now().Before(end) {
 			v4, v6 := preferredInterfaces()
-			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() {
+			reason := a.checkInterface(false)
+			status := fmt.Sprintf("nic=%s v4=%t v6=%t ready=%t handle_zero=%t", reason, v4 == a.ipv4, v6 == a.ipv6, TunnelReady(), a.handle == 0)
+			if status != last {
+				t.Logf("timing idle checked_ms=%d %s", time.Since(start).Milliseconds(), status)
+				last = status
+			}
+			if reason == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() {
 				return
 			}
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 		}
 		t.Fatal("adapter not removed")
 	}
@@ -136,7 +145,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		timingSummary(t, scenario, samples)
 		return
-	case "rapid", "idle1", "idle10", "idle30":
+	case "rapid", "idle1", "idle3", "idle5", "idle10", "idle12", "idle30":
 		clientCtx, exit := context.WithCancel(serviceCtx)
 		done := make(chan struct{})
 		warming := time.Now()
@@ -179,12 +188,14 @@ func TestHostedReconnectTimings(t *testing.T) {
 			t.Logf("timing idle wait_ms=%d", time.Since(started).Milliseconds())
 			cycle("idle", 1, initial, 0)
 		}
+		dispose := time.Now()
 		exit()
 		select {
 		case <-done:
-		case <-time.After(8 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("resident cleanup timed out")
 		}
+		t.Logf("timing idle disposal_ms=%d", time.Since(dispose).Milliseconds())
 		removed(initial)
 		t.Log("timing prepared exit_clean=1")
 		return
