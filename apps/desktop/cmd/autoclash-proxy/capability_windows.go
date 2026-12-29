@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"sort"
@@ -33,9 +34,53 @@ type udpMeasurement struct {
 }
 
 type capabilitySchedule struct {
-	active map[string]bool
-	health map[string]healthSample
-	heavy  *atomic.Bool
+	active    map[string]bool
+	health    map[string]healthSample
+	heavy     *atomic.Bool
+	outbounds map[string]core.Outbound
+}
+
+// Keep the active route first. Spend the rest of the finite UDP budget
+// on different protocols and pinned servers before testing more aliases.
+func udpShortlist(ranked []string, nodes map[string]core.Outbound, active map[string]bool, limit int) []string {
+	seen, servers, protocols := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	var ids []string
+	for pass := 0; pass < 4; pass++ {
+		for _, id := range ranked {
+			if len(ids) >= limit {
+				return ids
+			}
+			if seen[id] {
+				continue
+			}
+			n, found := nodes[id]
+			if nodes != nil && !found {
+				continue
+			}
+			if allowed, ok := n.Fields["udp"].(bool); ok && !allowed {
+				continue
+			}
+			protocol, _ := n.Fields["type"].(string)
+			host, _ := n.Fields["server"].(string)
+			switch pass {
+			case 0:
+				if !active[id] {
+					continue
+				}
+			case 1:
+				if servers[host] || protocols[protocol] {
+					continue
+				}
+			case 2:
+				if servers[host] {
+					continue
+				}
+			}
+			seen[id], servers[host], protocols[protocol] = true, true, true
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func measureCapabilities(ctx context.Context, engine *core.Process, outcome session.Outcome, heavy bool, emit func(measurement), schedules ...capabilitySchedule) map[string]capabilities {
@@ -52,12 +97,13 @@ func measureCapabilities(ctx context.Context, engine *core.Process, outcome sess
 		return a.LatencyMillis < b.LatencyMillis
 	})
 	results := make(map[string]capabilities)
-	var ids []string
+	var verified []string
 	for _, candidate := range candidates {
-		if candidate.ProbeSucceeded && len(ids) < 6 {
-			ids = append(ids, candidate.ID)
+		if candidate.ProbeSucceeded {
+			verified = append(verified, candidate.ID)
 		}
 	}
+	ids := udpShortlist(verified, schedule.outbounds, schedule.active, 6)
 	for index, id := range ids {
 		if ctx.Err() != nil {
 			break
@@ -71,12 +117,7 @@ func measureCapabilities(ctx context.Context, engine *core.Process, outcome sess
 		cancel()
 	}
 	if heavy {
-		var downloadIDs []string
-		for _, candidate := range candidates {
-			if candidate.ProbeSucceeded {
-				downloadIDs = append(downloadIDs, candidate.ID)
-			}
-		}
+		downloadIDs := verified
 		sort.SliceStable(downloadIDs, func(i, j int) bool {
 			left, right := schedule.health[downloadIDs[i]].check, schedule.health[downloadIDs[j]].check
 			var a, b time.Time
@@ -157,42 +198,105 @@ func measureDownload(ctx context.Context, engine *core.Process) *int64 {
 	return &rate
 }
 
+const stunHost = "stun.cloudflare.com"
+const stunPort = 3478
+const stunTimeout = 650 * time.Millisecond
+
+type stunTrace struct {
+	associated, opened, sent, packets, invalid, readErrors, timeouts int
+}
+
 func measureSTUN(ctx context.Context, engine *core.Process) *udpMeasurement {
-	result := &udpMeasurement{}
+	return measureSTUNAt(ctx, engine, stunHost, stunPort, stunTimeout)
+}
+
+func measureSTUNAt(ctx context.Context, engine *core.Process, host string, port uint16, timeout time.Duration) *udpMeasurement {
+	result, _ := probeSTUN(ctx, engine, host, port, timeout)
+	return result
+}
+
+// The relay accepts both SOCKS domain and literal-address destinations.
+// Keep control and data sockets paired and scoped to a single selector.
+func probeSTUN(ctx context.Context, engine *core.Process, host string, port uint16, timeout time.Duration) (*udpMeasurement, stunTrace) {
+	var trace stunTrace
 	relay, control, err := openProbeUDP(ctx, engine)
 	if err != nil {
-		return result
+		return &udpMeasurement{}, trace
 	}
+	trace.associated = 1
 	defer control.Close()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "udp4", relay)
 	if err != nil {
-		return result
+		return &udpMeasurement{}, trace
 	}
 	defer conn.Close()
+	header := []byte{0, 0, 0}
+	if addr, err := netip.ParseAddr(host); err == nil && addr.Is4() {
+		header = append(header, 1)
+		header = append(header, addr.AsSlice()...)
+	} else {
+		if len(host) == 0 || len(host) > 255 {
+			return &udpMeasurement{}, trace
+		}
+		header = append(header, 3, byte(len(host)))
+		header = append(header, host...)
+	}
+	header = binary.BigEndian.AppendUint16(header, port)
+	result := exchangeSTUN(ctx, conn, header, port, timeout, &trace)
+	return result, trace
+}
+
+func exchangeSTUN(ctx context.Context, conn net.Conn, header []byte, port uint16, timeout time.Duration, trace *stunTrace) *udpMeasurement {
+	result := &udpMeasurement{}
+	trace.opened = 1
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	const destination = "stun.cloudflare.com"
-	header := append([]byte{0, 0, 0, 3, byte(len(destination))}, destination...)
-	header = append(header, 0x0d, 0x96)
 	var previous, jitterSum, latencySum int64
 	var buffer [1500]byte
 	for range stunProbeSamples {
+		if ctx.Err() != nil {
+			break
+		}
 		request := make([]byte, 20)
 		binary.BigEndian.PutUint16(request, 1)
 		binary.BigEndian.PutUint32(request[4:], 0x2112a442)
-		_, _ = rand.Read(request[8:])
-		_ = conn.SetDeadline(time.Now().Add(650 * time.Millisecond))
+		if _, err := rand.Read(request[8:]); err != nil {
+			break
+		}
 		started := time.Now()
+		deadline := started.Add(timeout)
+		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+			deadline = limit
+		}
+		if conn.SetDeadline(deadline) != nil {
+			break
+		}
 		if _, err := conn.Write(append(append([]byte(nil), header...), request...)); err != nil {
 			break
 		}
+		trace.sent++
 		for {
 			n, err := conn.Read(buffer[:])
 			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					trace.timeouts++
+				} else {
+					trace.readErrors++
+				}
 				break
 			}
-			payload := socksPayload(buffer[:n])
-			if len(payload) < 20 || binary.BigEndian.Uint16(payload) != 0x0101 || !bytes.Equal(payload[4:20], request[4:20]) {
+			trace.packets++
+			payload := buffer[:n]
+			if len(header) > 0 {
+				payload = socksPayload(payload)
+				start := n - len(payload)
+				if payload == nil || start < 2 || binary.BigEndian.Uint16(buffer[start-2:start]) != port {
+					trace.invalid++
+					continue
+				}
+			}
+			if !validSTUNResponse(payload, request) {
+				trace.invalid++
 				continue
 			}
 			latency := time.Since(started).Milliseconds()
@@ -213,6 +317,32 @@ func measureSTUN(ctx context.Context, engine *core.Process) *udpMeasurement {
 	return result
 }
 
+func validSTUNResponse(payload, request []byte) bool {
+	if len(request) != 20 || len(payload) < 20 || binary.BigEndian.Uint16(payload) != 0x0101 ||
+		int(binary.BigEndian.Uint16(payload[2:])) != len(payload)-20 || !bytes.Equal(payload[4:20], request[4:]) {
+		return false
+	}
+	mapped := false
+	for data := payload[20:]; len(data) > 0; {
+		if len(data) < 4 {
+			return false
+		}
+		kind, n := binary.BigEndian.Uint16(data), int(binary.BigEndian.Uint16(data[2:]))
+		end := 4 + ((n + 3) &^ 3)
+		if end > len(data) {
+			return false
+		}
+		if kind == 0x0020 || kind == 1 {
+			if !(n == 8 && data[5] == 1 || n == 20 && data[5] == 2) {
+				return false
+			}
+			mapped = true
+		}
+		data = data[end:]
+	}
+	return mapped
+}
+
 func socksPayload(packet []byte) []byte {
 	if len(packet) < 4 || packet[0] != 0 || packet[1] != 0 || packet[2] != 0 {
 		return nil
@@ -224,7 +354,7 @@ func socksPayload(packet []byte) []byte {
 	case 4:
 		addressBytes = 16
 	case 3:
-		if len(packet) < 5 {
+		if len(packet) < 5 || packet[4] == 0 {
 			return nil
 		}
 		addressBytes = int(packet[4]) + 1

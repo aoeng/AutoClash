@@ -250,7 +250,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 		process.Close()
 		return nil
 	}
-	stop := func() error {
+	stop := func(standby bool) error {
 		if adaptive != nil {
 			adaptive.cancelReview()
 			adaptive.pool.retain(nil)
@@ -269,7 +269,11 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 		if !tun {
 			err = systemproxy.Recover(directory)
 		}
-		err = errors.Join(err, closeProcess(active))
+		if tun && standby {
+			err = active.StopTunnel()
+		} else {
+			err = errors.Join(err, closeProcess(active))
+		}
 		active, processDone, failures = nil, nil, nil
 		return err
 	}
@@ -281,7 +285,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				_ = closeProcess(result.process)
 			}
 		}
-		_ = stop()
+		_ = stop(false)
 	}()
 	var stream statusStream
 	emit := func(next state) {
@@ -295,7 +299,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 	}
 	_ = output.Encode(greeting)
 	recoverAfter := func(reason string) {
-		if stop() != nil {
+		if stop(false) != nil {
 			emit(state{State: "failed", Message: recoveryFailure})
 			return
 		}
@@ -352,7 +356,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 	}
 	stopUnconfirmed := func() {
 		message := "节点配置无法确认，请重新连接"
-		if stop() != nil {
+		if stop(false) != nil {
 			message = recoveryFailure
 		}
 		emit(state{State: "failed", Message: message})
@@ -616,7 +620,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				startBackground(now, false)
 			}
 		case <-processDone:
-			if err := stop(); err != nil {
+			if err := stop(false); err != nil {
 				emit(state{State: "failed", Message: recoveryFailure})
 			} else {
 				emit(state{State: "failed", Message: engineStopped, Retry: "engine"})
@@ -666,7 +670,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 				failures = active.DirectFailures
 				if !tun && systemproxy.Activate(directory, active.Proxy) != nil {
 					message := "无法应用 Windows 系统代理"
-					if stop() != nil {
+					if stop(false) != nil {
 						message += "，原代理设置恢复失败"
 					}
 					emit(state{State: "failed", Message: message})
@@ -735,7 +739,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 					stopPreparation()
 					continue
 				}
-				if err := stop(); err != nil {
+				if err := stop(true); err != nil {
 					emit(state{State: "failed", Message: recoveryFailure})
 				} else {
 					emit(state{State: "stopped"})

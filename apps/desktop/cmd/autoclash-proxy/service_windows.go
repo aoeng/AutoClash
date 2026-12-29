@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 
+	"autoclash/apps/desktop/internal/core"
 	"autoclash/apps/desktop/internal/probe"
 	"autoclash/apps/desktop/internal/storage"
 )
@@ -121,6 +122,9 @@ func (s tunService) Execute(_ []string, requests <-chan svc.ChangeRequest, statu
 }
 
 func serveClients(ctx context.Context, listener net.Listener, directory, binary string) {
+	serviceCtx := ctx
+	ctx, release := core.WithTunnelStandby(ctx, func() (string, uint64) { return networkID(), resumeGeneration(serviceCtx) })
+	defer release()
 	history := probe.NewHistory(20)
 	store, _ := storage.OpenHistoryStore(filepath.Join(directory, "https-history.json"))
 	if store != nil {

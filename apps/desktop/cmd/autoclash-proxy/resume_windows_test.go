@@ -64,6 +64,8 @@ func TestHostedSameUplinkWake(t *testing.T) {
 	var power atomic.Uint64
 	ctx = context.WithValue(ctx, powerKey{}, &power)
 	ctx = context.WithValue(ctx, wakeKey{}, (<-chan struct{})(wake))
+	ctx, release := core.WithTunnelStandby(ctx, func() (string, uint64) { return networkID(), power.Load() })
+	defer release()
 	commands := make(chan command, 1)
 	reader, writer := io.Pipe()
 	stopRead := context.AfterFunc(ctx, func() { _ = reader.Close() })
@@ -108,5 +110,8 @@ func TestHostedSameUplinkWake(t *testing.T) {
 	commands <- command{Action: "stop"}
 	if read("stopped").Tunnel || core.TunnelReady() {
 		t.Fatal("stop left tunnel active")
+	}
+	if _, err := net.InterfaceByName(core.WindowsTunnelDevice); err == nil {
+		t.Fatal("kept stale pre-wake adapter")
 	}
 }

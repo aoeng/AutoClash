@@ -101,6 +101,7 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		t.Logf("metric %s_routes_ms %d", label, timing.RouteMS)
 		return s
 	}
+	originalNetwork := networkID()
 	started := time.Now()
 	send("start")
 	read("connecting")
@@ -109,6 +110,30 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 	}
 	t.Log("Windows selected AutoClash TUN with a compound application rule loaded")
 	recordTunnelTiming(t, "tun_ready", started)
+	device, err := net.InterfaceByName(core.WindowsTunnelDevice)
+	if err != nil {
+		t.Fatal("missing active interface")
+	}
+	checkIdle := func() {
+		t.Helper()
+		if os.Getenv("AUTOCLASH_RUNNER") != "github-hosted" {
+			return
+		}
+		idle, err := net.InterfaceByName(core.WindowsTunnelDevice)
+		if err != nil || idle.Index != device.Index || idle.Flags&net.FlagUp != 0 || originalNetwork == "" || networkID() != originalNetwork {
+			t.Fatal("expected a down adapter and unchanged physical uplink")
+		}
+		addresses, err := idle.Addrs()
+		if err != nil {
+			t.Fatal("cannot inspect idle adapter")
+		}
+		for _, addr := range addresses {
+			ip, _, err := net.ParseCIDR(addr.String())
+			if err != nil || ip.To4() != nil || !ip.IsLinkLocalUnicast() {
+				t.Fatal("tunnel address retained")
+			}
+		}
+	}
 	resolver := net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -152,6 +177,7 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 	}
 	t.Log("TUN stopped and system routes released")
 	t.Logf("metric tun_stop_ms %d", time.Since(stopping).Milliseconds())
+	checkIdle()
 	started = time.Now()
 	send("start")
 	read("connecting")
@@ -177,6 +203,7 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 			if snapshot := read("stopped"); snapshot.Tunnel || core.TunnelReady() {
 				t.Fatal("TUN still active between cycles")
 			}
+			checkIdle()
 			recovering = i == 6
 			label := "tun_reconnect_" + strconv.Itoa(i)
 			if recovering {
@@ -197,7 +224,18 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 	}
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
-	for core.TunnelReady() {
+	for {
+		interfaces, err := net.Interfaces()
+		found := false
+		for _, nic := range interfaces {
+			if nic.Name == core.WindowsTunnelDevice {
+				found = true
+				break
+			}
+		}
+		if err == nil && !found && !core.TunnelReady() {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			t.Fatal("TUN route still active after the client disconnected")

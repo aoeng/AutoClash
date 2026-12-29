@@ -90,7 +90,7 @@ try {
     }
     $hashes = @{
         'autoclash-proxy.exe' = '__AUTOCLASH_HELPER_SHA256__'
-        'mihomo.exe' = '5a0231811a80b27477ebdee15684b41946d01afbd2114534e9a4b256125ca147'
+        'mihomo.exe' = '__AUTOCLASH_ENGINE_SHA256__'
         'wintun.dll' = '__AUTOCLASH_DRIVER_SHA256__'
     }
     foreach ($file in $hashes.Keys) {
