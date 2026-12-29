@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        first_reconnect: [control, patch, lease]
+        first_reconnect: [control_dns, patch_dns, patch2_dns, patch3_dns, patch4]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -39,7 +39,7 @@ jobs:
           $result = @(& go test -count=1 -v -timeout=3m -run '^TestHostedReconnectTimings$' ./internal/core 2>&1)
           $code = $LASTEXITCODE
           foreach ($line in $result) {
-            if ($line -match 'timing (cold|same|alternate) [a-z0-9_= ]+$') {
+            if ($line -match 'timing (cold|same|alternate) [a-z0-9_= -]+$') {
               $Matches[0] | Tee-Object -Variable timing
               "- $timing" | Add-Content $env:GITHUB_STEP_SUMMARY
             }

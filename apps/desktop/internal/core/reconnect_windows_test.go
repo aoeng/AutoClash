@@ -2,15 +2,11 @@ package core
 
 import (
 	"context"
-	"crypto/md5"
 	"encoding/json"
-	"net/http"
-	"path/filepath"
-	"unsafe"
-
-	"golang.org/x/sys/windows"
 	"net"
+	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -39,16 +35,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 	if first == "alternate" {
 		devices[1] = b
 	}
-	if first == "lease" || first == "patch" || first == "control" {
-		devices = []string{a, a, a, a, a, a}
-	}
-	var release func()
-	if first == "lease" {
-		started := time.Now()
-		release = timingLease(t, path, a)
-		defer release()
-		t.Logf("timing cold preparation_ms=%d", time.Since(started).Milliseconds())
-	}
+	devices = []string{a, a, a, a, a, a}
 	var previous string
 	for i, name := range devices {
 		mode := "cold"
@@ -73,7 +60,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 			}
 			launched := time.Now()
 			toggle := p.SetTunnel
-			if first == "lease" || first == "patch" {
+			if strings.HasPrefix(first, "patch") {
 				toggle = func(ctx context.Context, on bool) error {
 					payload, _ := json.Marshal(map[string]map[string]bool{"tun": {"enable": on, "auto-route": on, "auto-detect-interface": on}})
 					return p.Client.request(ctx, http.MethodPatch, "/configs", payload, nil)
@@ -159,6 +146,18 @@ func TestHostedReconnectTimings(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			ready := time.Now()
+			if i == 0 && strings.HasSuffix(first, "dns") {
+				resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
+				}}
+				call, stop := context.WithTimeout(ctx, 3*time.Second)
+				_, err := resolver.LookupNetIP(call, "ip4", "example.com")
+				stop()
+				if err != nil {
+					t.Fatal("DNS failed")
+				}
+				time.Sleep(160 * time.Millisecond)
+			}
 			t.Logf("timing %s launch_ms=%d enable_ms=%d routes_ms=%d total_ms=%d", mode,
 				launched.Sub(start).Milliseconds(), applied.Sub(launched).Milliseconds(),
 				ready.Sub(applied).Milliseconds(), ready.Sub(start).Milliseconds())
@@ -167,18 +166,4 @@ func TestHostedReconnectTimings(t *testing.T) {
 			break
 		}
 	}
-}
-
-// Test-only adapter originator. Use the identity of the bundled sing-tun
-// implementation, without configuring addresses or starting a session.
-func timingLease(t *testing.T, path, name string) func() {
-	dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
-	n, _ := windows.UTF16PtrFromString(name)
-	kind, _ := windows.UTF16PtrFromString("Meta")
-	guid := md5.Sum([]byte("wintun" + name))
-	handle, _, err := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(&guid[0])))
-	if handle == 0 {
-		t.Fatal(err)
-	}
-	return func() { dll.NewProc("WintunCloseAdapter").Call(handle) }
 }
