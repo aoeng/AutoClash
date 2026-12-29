@@ -39,6 +39,8 @@ type adapterLease struct {
 	generation   uint64
 	ipv4, ipv6   uint32
 	expires      time.Time
+	reusable     bool
+	refusal      string
 	initialDNS   []netip.Addr
 	linkLocal    netip.Addr
 }
@@ -116,10 +118,8 @@ func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
 	}
 	// Windows supplies link-local IPv6 and may report site-local DNS
 	// placeholders even before the very first Wintun session.
-	if a.checkInterface(true) != "" || !a.checkAddresses(true) {
-		a.destroy()
-		return nil, errors.New("unexpected initial Wintun state")
-	}
+	// An unknown baseline only disables standby for this adapter.
+	a.reusable = a.checkInterface(true) == "" && a.checkAddresses(true)
 	return a, nil
 }
 
@@ -144,14 +144,24 @@ func (a *adapterLease) destroy() bool {
 }
 
 func (a *adapterLease) park() bool {
-	if a == nil {
+	if a == nil || !a.reusable {
 		return false
 	}
 	s := a.owner
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if a.clean() != "" {
-		return false
+	// IP Helper tables and link status can settle just after EndSession.
+	// Do not acknowledge a stop or lend the adapter while either is dirty.
+	until := time.Now().Add(250 * time.Millisecond)
+	for {
+		a.refusal = a.clean()
+		if a.refusal == "" {
+			break
+		}
+		if a.refusal == "network" || a.refusal == "identity" || a.refusal == "missing" || time.Now().After(until) {
+			return false
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 	s.drop()
 	expires := time.Now().Add(standbyLifetime)
@@ -189,7 +199,7 @@ func (a *adapterLease) clean() string {
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(routes))
 	for _, row := range routes.Rows() {
-		if row.InterfaceLuid == a.luid && row.Protocol != 2 {
+		if row.InterfaceLuid == a.luid && row.Protocol != windows.MIB_IPPROTO_LOCAL {
 			return "route"
 		} // MIB_IPPROTO_LOCAL is OS-owned.
 	}
@@ -207,7 +217,7 @@ func (a *adapterLease) checkAddresses(initial bool) bool {
 			continue
 		}
 		ip := netip.AddrFrom16(row.Address.Addr)
-		if row.Address.Family != windows.AF_INET6 || row.PrefixOrigin != 2 || !ip.IsLinkLocalUnicast() {
+		if row.Address.Family != windows.AF_INET6 || row.PrefixOrigin != windows.IpPrefixOriginWellKnown || !ip.IsLinkLocalUnicast() {
 			return false
 		}
 		if initial {
@@ -251,7 +261,7 @@ func (a *adapterLease) checkInterface(initial bool) string {
 			}
 			if initial {
 				a.initialDNS = dns
-			} else if !slices.Equal(a.initialDNS, dns) {
+			} else if len(dns) > 0 && !slices.Equal(a.initialDNS, dns) {
 				return "dns"
 			}
 			return ""

@@ -74,7 +74,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 				}
 				reason := a.clean()
 				if a != owner.idle || reason != "" {
-					t.Errorf("timing same refused=%s", reason)
+					t.Errorf("timing same refused=%s after=%s baseline=%t", a.refusal, reason, a.reusable)
 				}
 				t.Logf("timing %s cycle=%d stop_ms=%d", mode, i, time.Since(stop).Milliseconds())
 			}()
