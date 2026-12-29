@@ -76,8 +76,6 @@ func validRecoveryField(key string, value any) bool {
 	case "tls", "udp":
 		_, ok := value.(bool)
 		return ok
-	case "packet-encoding":
-		return value == "xudp" || value == "packetaddr"
 	case "port", "alterId":
 		switch value.(type) {
 		case int, float64:
@@ -205,39 +203,6 @@ func fieldText(fields map[string]any, key string) string {
 	return value
 }
 
-// Only canonical engine values participate in the runtime fingerprint. An
-// unknown optional UDP setting must not invalidate a usable TCP transport.
-func packetEncoding(entry map[string]any) string {
-	raw, exists := entry["packet-encoding"]
-	if !exists {
-		raw = entry["packetEncoding"]
-	}
-	value, _ := raw.(string)
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "packetaddr", "packet":
-		return "packetaddr"
-	case "xudp":
-		return "xudp"
-	default:
-		return ""
-	}
-}
-
-func runtimeUDP(value any) (bool, bool) {
-	if flag, ok := value.(bool); ok {
-		return flag, true
-	}
-	text, _ := value.(string)
-	switch strings.ToLower(strings.TrimSpace(text)) {
-	case "true", "1":
-		return true, true
-	case "false", "0":
-		return false, true
-	default:
-		return false, false
-	}
-}
-
 func runtimeNode(entry map[string]any) (RuntimeNode, bool) {
 	protocol := strings.ToLower(fieldText(entry, "type"))
 	allowed, ok := runtimeFields[protocol]
@@ -252,12 +217,6 @@ func runtimeNode(entry map[string]any) (RuntimeNode, bool) {
 	fields := map[string]any{"type": protocol, "server": host, "port": port}
 	for _, key := range strings.Fields(allowed) {
 		if value, exists := entry[key]; exists {
-			if key == "udp" {
-				if udp, ok := runtimeUDP(value); ok {
-					fields[key] = udp
-				}
-				continue
-			}
 			fields[key] = value
 		}
 	}
@@ -273,9 +232,6 @@ func runtimeNode(entry map[string]any) (RuntimeNode, bool) {
 			return RuntimeNode{}, false
 		}
 		fields["uuid"] = strings.ToLower(uuid)
-		if encoding := packetEncoding(entry); encoding != "" {
-			fields["packet-encoding"] = encoding
-		}
 		if protocol == "vmess" && fields["cipher"] == nil {
 			fields["cipher"] = "auto"
 		}
@@ -298,38 +254,19 @@ func runtimeNode(entry map[string]any) (RuntimeNode, bool) {
 	return RuntimeNode{Node: node, Fields: fields}, ok
 }
 
-func applyUDPQuery(fields map[string]any, query url.Values) {
-	if udp, ok := runtimeUDP(query.Get("udp")); ok {
-		fields["udp"] = udp
-	}
-	if query.Has("packet-encoding") {
-		fields["packet-encoding"] = query.Get("packet-encoding")
-	} else if query.Has("packetEncoding") {
-		fields["packet-encoding"] = query.Get("packetEncoding")
-	}
-}
-
 func runtimeURI(raw string) map[string]any {
 	if strings.HasPrefix(raw, "vmess://") {
-		body, _, _ := strings.Cut(strings.TrimPrefix(raw, "vmess://"), "#")
-		encoded, query, _ := strings.Cut(body, "?")
-		payload, ok := decodeBase64Text([]byte(encoded))
+		payload, ok := decodeBase64Text([]byte(strings.TrimPrefix(raw, "vmess://")))
 		var config map[string]any
 		if !ok || json.Unmarshal(payload, &config) != nil {
 			return nil
 		}
-		fields := map[string]any{
+		return map[string]any{
 			"type": "vmess", "name": config["ps"], "server": config["add"], "port": config["port"],
 			"uuid": config["id"], "alterId": intValue(config["aid"]), "network": config["net"],
 			"tls": config["tls"] == "tls", "servername": config["sni"],
-			"udp": config["udp"], "packet-encoding": packetEncoding(config),
-			"ws-opts": map[string]any{"path": fieldText(config, "path"), "headers": map[string]any{"Host": fieldText(config, "host")}},
+			"ws-opts": map[string]any{"path": config["path"], "headers": map[string]any{"Host": config["host"]}},
 		}
-		if query != "" {
-			options, _ := url.ParseQuery(query)
-			applyUDPQuery(fields, options)
-		}
-		return fields
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User == nil {
@@ -341,7 +278,6 @@ func runtimeURI(raw string) map[string]any {
 	}
 	q := u.Query()
 	fields := map[string]any{"type": protocol, "name": u.Fragment, "server": u.Hostname(), "port": portFrom(u.Port(), protocol)}
-	applyUDPQuery(fields, q)
 	switch protocol {
 	case "ss":
 		if q.Has("plugin") {

@@ -1,11 +1,13 @@
 package core
 
 import (
-	"crypto/md5"
+	"context"
 	"golang.org/x/sys/windows"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 	"unsafe"
@@ -24,75 +26,72 @@ func TestHostedReconnectTimings(t *testing.T) {
 	if _, err := net.InterfaceByName(WindowsTunnelDevice); err == nil {
 		t.Fatal("refusing existing interface")
 	}
-	experimentMode := os.Getenv("AUTOCLASH_TEST_MODE")
-	dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
-	api := windows.NewLazySystemDLL("iphlpapi.dll")
-	n, _ := windows.UTF16PtrFromString(WindowsTunnelDevice)
-	kind, _ := windows.UTF16PtrFromString("Meta")
-	guid := md5.Sum([]byte("wintun" + WindowsTunnelDevice))
-	before4, before6 := preferredInterfaces()
-	var borrowed uintptr
-	defer func() {
-		if borrowed != 0 {
-			dll.NewProc("WintunCloseAdapter").Call(borrowed)
-		}
-	}()
-	for i := 0; i < 5; i++ {
-		start := time.Now()
-		h := borrowed
-		if h == 0 {
-			h, _, _ = dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(&guid[0])))
-			if experimentMode == "lease" {
-				borrowed = h
-			}
-		}
+	hold, err := strconv.Atoi(os.Getenv("AUTOCLASH_FIRST_USE_MS"))
+	if err != nil || (hold != 0 && hold != 160 && hold != 4000) {
+		t.Fatal("unknown first use duration")
+	}
+	dir := t.TempDir()
+	if hold != 0 {
+		dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
+		n, _ := windows.UTF16PtrFromString(WindowsTunnelDevice)
+		kind, _ := windows.UTF16PtrFromString("AutoClash")
+		h, _, _ := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), 0)
 		if h == 0 {
 			t.Fatal("create failed")
 		}
-		created := time.Now()
-		session, _, _ := dll.NewProc("WintunStartSession").Call(h, 0x800000)
-		if session == 0 {
-			t.Fatal("session failed")
-		}
+		defer dll.NewProc("WintunCloseAdapter").Call(h)
 		var luid uint64
 		dll.NewProc("WintunGetAdapterLUID").Call(h, uintptr(unsafe.Pointer(&luid)))
-		if luid == 0 {
-			t.Fatal("missing interface")
+		t.Setenv("AUTOCLASH_WINTUN_LUID", strconv.FormatUint(luid, 10))
+	}
+	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
+	}}
+	for i := 0; i <= 5; i++ {
+		mode := "same"
+		if i == 0 {
+			mode = "cold"
 		}
-		var code uintptr
-		var row windows.MibUnicastIpAddressRow
-		api.NewProc("InitializeUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
-		row.InterfaceLuid = luid
-		row.DadState = 4
-		row.OnLinkPrefixLength = 30
-		ip := [4]byte{198, 18, 0, 1}
-		switch experimentMode {
-		case "host":
-			row.OnLinkPrefixLength = 32
-		case "skip":
-			row.SkipAsSource = 1
-		case "private":
-			ip = [4]byte{10, 252, 253, 1}
-		case "link":
-			ip = [4]byte{169, 254, 254, 1}
-		}
-		*(*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)) = windows.RawSockaddrInet4{Family: windows.AF_INET, Addr: ip}
-		code, _, _ = api.NewProc("CreateUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
-		if code != 0 {
-			t.Fatal("address failed")
-		}
-		t.Logf("timing same cycle=%d code=%d total_ms=%d", i, code, created.Sub(start).Milliseconds())
-		time.Sleep(180 * time.Millisecond)
-		if experimentMode == "lease" {
-			code, _, _ = api.NewProc("DeleteUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
-		}
-		dll.NewProc("WintunEndSession").Call(session)
-		if borrowed == 0 {
-			dll.NewProc("WintunCloseAdapter").Call(h)
-		}
-		x, y := preferredInterfaces()
-		if x != before4 || y != before6 || code != 0 {
-			t.Fatal("invalid control")
+		if !t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			start := time.Now()
+			p, err := Launch(ctx, path, dir, Config{Grouped: true, TunnelDevice: WindowsTunnelDevice})
+			if err != nil {
+				t.Fatal("launch failed")
+			}
+			defer func() {
+				stop := time.Now()
+				if p.CloseTunnel() != nil || TunnelReady() {
+					t.Error("disable failed")
+				}
+				if hold != 0 {
+					a, err := net.InterfaceByName(WindowsTunnelDevice)
+					if err != nil {
+						t.Fatal("missing adapter")
+					}
+					ips, _ := a.Addrs()
+					t.Logf("timing %s ips=%d flags=%d", mode, len(ips), a.Flags)
+				}
+				t.Logf("timing %s cycle=%d stop_ms=%d", mode, i, time.Since(stop).Milliseconds())
+			}()
+			if p.StartTunnel(ctx) != nil || !p.TunnelHealthy() {
+				t.Fatal("enable failed")
+			}
+			total := time.Since(start).Milliseconds()
+			timing := p.StartupTiming()
+			t.Logf("timing %s cycle=%d launch_ms=%d enable_ms=%d routes_ms=%d total_ms=%d", mode, i, timing.ControlMS, timing.EnableMS, timing.RouteMS, total)
+			call, stop := context.WithTimeout(ctx, 3*time.Second)
+			ips, err := resolver.LookupNetIP(call, "ip4", "cycle-"+strconv.Itoa(i)+".example.test")
+			stop()
+			if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
+				t.Fatal("DNS failed")
+			}
+			if i == 0 {
+				time.Sleep(time.Duration(hold) * time.Millisecond)
+			}
+		}) {
+			break
 		}
 	}
 }
