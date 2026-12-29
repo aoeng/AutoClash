@@ -1,13 +1,9 @@
 package core
 
 import (
-	"bytes"
-	"context"
 	"crypto/md5"
-	"encoding/json"
 	"golang.org/x/sys/windows"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,66 +25,79 @@ func TestHostedReconnectTimings(t *testing.T) {
 		t.Fatal("refusing existing interface")
 	}
 	experimentMode := os.Getenv("AUTOCLASH_TEST_MODE")
-	dir := t.TempDir()
-	if experimentMode == "leases" {
-		dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
-		n, _ := windows.UTF16PtrFromString(WindowsTunnelDevice)
-		kind, _ := windows.UTF16PtrFromString("Meta")
-		guid := md5.Sum([]byte("wintun" + WindowsTunnelDevice))
+	dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
+	api := windows.NewLazySystemDLL("iphlpapi.dll")
+	n, _ := windows.UTF16PtrFromString(WindowsTunnelDevice)
+	kind, _ := windows.UTF16PtrFromString("Meta")
+	guid := md5.Sum([]byte("wintun" + WindowsTunnelDevice))
+	before4, before6 := preferredInterfaces()
+	for i := 0; i < 5; i++ {
+		start := time.Now()
 		h, _, _ := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(&guid[0])))
 		if h == 0 {
 			t.Fatal("create failed")
 		}
-		defer dll.NewProc("WintunCloseAdapter").Call(h)
-		dup, _, e := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(&guid[0])))
-		t.Logf("timing cold duplicate_status=%d", e)
-		if dup != 0 {
-			dll.NewProc("WintunCloseAdapter").Call(dup)
+		created := time.Now()
+		session, _, _ := dll.NewProc("WintunStartSession").Call(h, 0x800000)
+		if session == 0 {
+			t.Fatal("session failed")
 		}
-		opened, _, _ := dll.NewProc("WintunOpenAdapter").Call(uintptr(unsafe.Pointer(n)))
-		if opened == 0 {
-			t.Fatal("open failed")
+		var luid uint64
+		dll.NewProc("WintunGetAdapterLUID").Call(h, uintptr(unsafe.Pointer(&luid)))
+		if luid == 0 {
+			t.Fatal("missing interface")
 		}
-		dll.NewProc("WintunCloseAdapter").Call(opened)
-		return
-	}
-	for i := 0; i < 5; i++ {
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		defer cancel()
-		p, err := Launch(ctx, path, dir, Config{Grouped: true, TunnelDevice: WindowsTunnelDevice})
-		if err != nil {
-			t.Fatal("launch failed")
+		var code uintptr
+		var row windows.MibUnicastIpAddressRow
+		switch experimentMode {
+		case "ip", "ipremove":
+			api.NewProc("InitializeUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
+			row.InterfaceLuid = luid
+			row.DadState = 4
+			row.OnLinkPrefixLength = 30
+			*(*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)) = windows.RawSockaddrInet4{Family: windows.AF_INET, Addr: [4]byte{198, 18, 0, 1}}
+			code, _, _ = api.NewProc("CreateUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
+		case "registration", "dns":
+			var actual windows.GUID
+			code, _, _ = api.NewProc("ConvertInterfaceLuidToGuid").Call(uintptr(unsafe.Pointer(&luid)), uintptr(unsafe.Pointer(&actual)))
+			if code != 0 {
+				t.Fatal("GUID lookup")
+			}
+			var cfg struct {
+				Version                         uint32
+				Flags                           uint64
+				Domain, NameServer, SearchList  *uint16
+				Register, Adapter, LLMNR, Query uint32
+				Profile                         *uint16
+			}
+			cfg.Version = 1
+			cfg.Flags = 8
+			if experimentMode == "dns" {
+				cfg.Flags = 2
+				cfg.NameServer, _ = windows.UTF16PtrFromString("")
+			}
+			code, _, _ = api.NewProc("SetInterfaceDnsSettings").Call(uintptr(unsafe.Pointer(&actual)), uintptr(unsafe.Pointer(&cfg)))
+		case "interface":
+			r := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: luid}
+			if windows.GetIpInterfaceEntry(&r) != nil {
+				t.Fatal("no IP options")
+			}
+			r.ForwardingEnabled = 1
+			r.DadTransmits = 0
+			r.SitePrefixLength = 0
+			r.NlMtu = 9000
+			code, _, _ = api.NewProc("SetIpInterfaceEntry").Call(uintptr(unsafe.Pointer(&r)))
 		}
-		cfg := p.config
-		cfg.DisableTUN = false
-		data, err := Generate(cfg)
-		if err != nil {
-			p.Close()
-			t.Fatal("config failed")
-		}
-		if experimentMode != "dns" {
-			data = bytes.Replace(data, []byte("tun:\n"), []byte("tun:\n    dns-mode: disabled\n"), 1)
-		}
-		if experimentMode == "iponly" || experimentMode == "dns" {
-			data = bytes.Replace(data, []byte("auto-route: true"), []byte("auto-route: false"), 1)
-			data = bytes.Replace(data, []byte("auto-detect-interface: true"), []byte("auto-detect-interface: false"), 1)
-		} else if experimentMode == "local" {
-			data = bytes.Replace(data, []byte("tun:\n"), []byte("tun:\n    route-address: [\"198.51.100.0/24\"]\n"), 1)
-		}
-		payload, _ := json.Marshal(map[string]string{"payload": string(data)})
-		start := time.Now()
-		err = p.Client.request(ctx, http.MethodPut, "/configs", payload, nil)
-		duration := time.Since(start)
-		nic, e := net.InterfaceByName(WindowsTunnelDevice)
-		if err != nil || e != nil || nic.Flags&net.FlagUp == 0 || TunnelReady() != (experimentMode == "routes") {
-			p.CloseTunnel()
-			t.Fatal("enable failed")
-		}
-		t.Logf("timing same cycle=%d total_ms=%d", i, duration.Milliseconds())
+		t.Logf("timing same cycle=%d code=%d total_ms=%d", i, code, created.Sub(start).Milliseconds())
 		time.Sleep(180 * time.Millisecond)
-		if p.CloseTunnel() != nil || TunnelReady() {
-			t.Fatal("disable failed")
+		if experimentMode == "ipremove" {
+			code, _, _ = api.NewProc("DeleteUnicastIpAddressEntry").Call(uintptr(unsafe.Pointer(&row)))
+		}
+		dll.NewProc("WintunEndSession").Call(session)
+		dll.NewProc("WintunCloseAdapter").Call(h)
+		x, y := preferredInterfaces()
+		if x != before4 || y != before6 || code != 0 {
+			t.Fatal("invalid control")
 		}
 	}
-
 }
