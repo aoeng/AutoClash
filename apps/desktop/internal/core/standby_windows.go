@@ -40,6 +40,7 @@ type adapterLease struct {
 	handle       uintptr
 	closeAdapter *windows.LazyProc
 	luid         uint64
+	trialID      string
 	network      string
 	generation   uint64
 	ipv4, ipv6   uint32
@@ -320,6 +321,7 @@ func (a *adapterLease) checkInterface(initial bool) string {
 				dns = append(dns, ip)
 			}
 			if initial {
+				a.trialID = windows.BytePtrToString(nic.AdapterName)
 				a.initialDNS = dns
 			} else if len(dns) > 0 && !slices.Equal(a.initialDNS, dns) {
 				return "dns"

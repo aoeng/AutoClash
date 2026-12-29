@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [idle1, idle3, idle5, idle10, idle12]
+        scenario: [idle_disable,idle_retry,idle_compare]
     runs-on: windows-latest
     timeout-minutes: ${{ startsWith(matrix.scenario, 'idle') && 50 || 20 }}
     steps:
@@ -39,7 +39,8 @@ jobs:
         working-directory: apps/desktop
         env:
           AUTOCLASH_RUNNER: ${{ runner.environment }}
-          AUTOCLASH_TIMING_CASE: '${{ matrix.scenario }}'
+          AUTOCLASH_TIMING_CASE: 'idle5'
+          AUTOCLASH_VARIANT: '${{ matrix.scenario }}'
           AUTOCLASH_TIMING_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
         run: |
           if (Get-Process autoclash,mihomo,autoclash-proxy -ErrorAction SilentlyContinue) { throw 'Existing client' }
@@ -51,6 +52,7 @@ jobs:
               $Matches[0] | Tee-Object -Variable timing
               "- $timing" | Add-Content $env:GITHUB_STEP_SUMMARY
             }
+            if ($line -match '^internal[\\/]core[\\/][a-z_]+.go:[0-9]+:[0-9]+:') {Write-Host $line}
             if ($line -match '(reconnect_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
             if ($line -match 'enable failed|DNS failed|launch failed|disable failed') { Write-Host 'Tunnel validation failed' }
           }
