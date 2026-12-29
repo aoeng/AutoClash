@@ -40,7 +40,7 @@ type adapterLease struct {
 	handle       uintptr
 	closeAdapter *windows.LazyProc
 	luid         uint64
-	trialID      string
+	guid         windows.GUID
 	network      string
 	generation   uint64
 	ipv4, ipv6   uint32
@@ -170,13 +170,14 @@ func (a *adapterLease) remove() bool {
 	if a.handle == 0 {
 		return true
 	}
+	instance := a.disableBeforeClose()
 	a.closeAdapter.Call(a.handle)
 	a.handle = 0
 	// Closing the creating handle has no return value. Windows may finish
 	// removing the interface asynchronously, even after it reports down.
 	until := time.Now().Add(4 * time.Second)
 	for a.luid != 0 && time.Now().Before(until) {
-		if a.checkInterface(false) == "missing" {
+		if a.checkInterface(false) == "missing" && (instance == "" || deviceRemoved(instance)) {
 			return true
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -237,6 +238,10 @@ func (a *adapterLease) clean() string {
 	if v4, v6 := preferredInterfaces(); v4 == 0 || v4 != a.ipv4 || v6 != a.ipv6 {
 		return "uplink"
 	}
+	return a.detached()
+}
+
+func (a *adapterLease) detached() string {
 	if reason := a.checkInterface(false); reason != "" {
 		return reason
 	}
@@ -309,6 +314,10 @@ func (a *adapterLease) checkInterface(initial bool) string {
 			if windows.UTF16PtrToString(nic.FriendlyName) != WindowsTunnelDevice || nic.IfType != 53 {
 				return "identity"
 			}
+			guid, err := windows.GUIDFromString(windows.BytePtrToString(nic.AdapterName))
+			if err != nil || guid == (windows.GUID{}) || !initial && guid != a.guid {
+				return "identity"
+			}
 			if nic.OperStatus != windows.IfOperStatusDown {
 				return "online"
 			}
@@ -321,7 +330,7 @@ func (a *adapterLease) checkInterface(initial bool) string {
 				dns = append(dns, ip)
 			}
 			if initial {
-				a.trialID = windows.BytePtrToString(nic.AdapterName)
+				a.guid = guid
 				a.initialDNS = dns
 			} else if len(dns) > 0 && !slices.Equal(a.initialDNS, dns) {
 				return "dns"

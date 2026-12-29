@@ -49,3 +49,30 @@ func TestStandbyOnlyAllowsAutomaticLinkLocal(t *testing.T) {
 		t.Fatal("accepted configured IPv6")
 	}
 }
+
+func TestTeardownRequiresCreatedWintunIdentity(t *testing.T) {
+	const config = "{12345678-9abc-4321-8877-001122334455}"
+	id, err := windows.GUIDFromString(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &adapterLease{guid: id}
+	const instance = "SWD\\Wintun\\device"
+	if !a.ownsDevice(instance, "{12345678-9ABC-4321-8877-001122334455}") {
+		t.Fatal("rejected owned Wintun")
+	}
+	for _, pair := range [][2]string{
+		{"SWD\\Other\\device", config},
+		{"SWD\\Wintun2\\device", config},
+		{"SWD\\Wintun\\", config},
+		{instance, "{12345678-9abc-4321-8877-001122334456}"},
+		{instance, ""},
+	} {
+		if a.ownsDevice(pair[0], pair[1]) {
+			t.Fatal("accepted foreign or unidentified device")
+		}
+	}
+	if (&adapterLease{}).ownsDevice(instance, "{00000000-0000-0000-0000-000000000000}") {
+		t.Fatal("accepted empty identity")
+	}
+}

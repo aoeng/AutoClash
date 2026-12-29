@@ -2,18 +2,13 @@ package core
 
 import (
 	"context"
-	"fmt"
-	"golang.org/x/sys/windows/registry"
 	"net"
 	"net/netip"
 	"os"
 	"slices"
 	"strconv"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -41,24 +36,32 @@ func TestHostedReconnectTimings(t *testing.T) {
 	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
 	}}
+	instances := make(map[*adapterLease]string)
+	capture := func(a *adapterLease) {
+		t.Helper()
+		set, err := presentNetworkDevices()
+		if err != nil {
+			t.Fatal("cannot query PnP")
+		}
+		defer set.Close()
+		_, instance := a.findDevice(set)
+		if instance == "" {
+			t.Fatal("cannot identify PnP device")
+		}
+		instances[a] = instance
+	}
 	removed := func(a *adapterLease) {
 		t.Helper()
-		end := time.Now().Add(20 * time.Second)
-		start := time.Now()
-		last := ""
-		for time.Now().Before(end) {
+		until := time.Now().Add(4 * time.Second)
+		for time.Now().Before(until) {
 			v4, v6 := preferredInterfaces()
-			reason := a.checkInterface(false)
-			status := fmt.Sprintf("nic=%s v4=%t v6=%t ready=%t handle_zero=%t", reason, v4 == a.ipv4, v6 == a.ipv6, TunnelReady(), a.handle == 0)
-			if status != last {
-				t.Logf("timing idle checked_ms=%d %s", time.Since(start).Milliseconds(), status)
-				last = status
-			}
-			if reason == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() {
+			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && deviceRemoved(instances[a]) {
 				return
 			}
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
 		}
+		v4, v6 := preferredInterfaces()
+		t.Logf("timing idle nic=%s exit_gone=%t v4=%t v6=%t route=%t", a.checkInterface(false), deviceRemoved(instances[a]), v4 == a.ipv4, v6 == a.ipv6, TunnelReady())
 		t.Fatal("adapter not removed")
 	}
 	checkIdle := func(a *adapterLease) {
@@ -112,6 +115,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 		if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
 			t.Fatal("DNS failed")
 		}
+		if instances[a] == "" {
+			capture(a)
+		}
 		time.Sleep(hold)
 		stopping := time.Now()
 		if mode == "parallel" {
@@ -149,7 +155,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		timingSummary(t, scenario, samples)
 		return
-	case "rapid", "idle1", "idle3", "idle5", "idle10", "idle12", "idle30":
+	case "rapid", "idle1", "idle10", "idle30":
 		clientCtx, exit := context.WithCancel(serviceCtx)
 		done := make(chan struct{})
 		warming := time.Now()
@@ -192,28 +198,12 @@ func TestHostedReconnectTimings(t *testing.T) {
 			t.Logf("timing idle wait_ms=%d", time.Since(started).Milliseconds())
 			cycle("idle", 1, initial, 0)
 		}
-		kind := os.Getenv("AUTOCLASH_VARIANT")
-		owner.driver.NewProc("WintunSetLogger").Call(windows.NewCallback(func(level, stamp uintptr, msg *uint16) uintptr {
-			var n uint32
-			raw := windows.UTF16PtrToString(msg)
-			if idx := strings.LastIndex(raw, "0x"); idx >= 0 {
-				fmt.Sscanf(raw[idx:], "0x%x", &n)
-			}
-			fmt.Printf("timing idle loglevel=%d remove=%t code=%x\n", level, strings.Contains(strings.ToLower(raw), "remove"), n)
-			return 0
-		}))
-		owner.mu.Lock()
-		hostedDevice(initial, kind == "idle_disable", false)
-		owner.mu.Unlock()
-		dispose := time.Now()
 		exit()
 		select {
 		case <-done:
-		case <-time.After(30 * time.Second):
+		case <-time.After(8 * time.Second):
 			t.Fatal("resident cleanup timed out")
 		}
-		t.Logf("timing idle disposal_ms=%d", time.Since(dispose).Milliseconds())
-		hostedDevice(initial, false, kind == "idle_retry")
 		removed(initial)
 		t.Log("timing prepared exit_clean=1")
 		return
@@ -253,6 +243,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		t.Fatal("stale lease")
 	}
 	last := p.adapter
+	capture(last)
 	if windows.TerminateJobObject(p.job, 1) != nil {
 		t.Fatal("termination failed")
 	}
@@ -271,66 +262,4 @@ func timingSummary(t *testing.T, scenario string, samples []int64) {
 	n := len(samples)
 	median := (samples[(n-1)/2] + samples[n/2]) / 2
 	t.Logf("timing summary case=%s count=%d median_ms=%d p95_ms=%d max_ms=%d", scenario, n, median, samples[(95*n-1)/100], samples[n-1])
-}
-
-func hostedDevice(a *adapterLease, disable, remove bool) {
-	guid, err := windows.GUIDFromString("{4d36e972-e325-11ce-bfc1-08002be10318}")
-	if err != nil {
-		return
-	}
-	set, err := windows.SetupDiGetClassDevsEx(&guid, "", 0, windows.DIGCF_PRESENT, 0, "")
-	if err != nil {
-		fmt.Println("timing idle devices_error=1")
-		return
-	}
-	defer set.Close()
-	count := 0
-	for i := 0; ; i++ {
-		d, err := set.EnumDeviceInfo(i)
-		if err != nil {
-			break
-		}
-		id, _ := set.DeviceInstanceID(d)
-		if !strings.HasPrefix(strings.ToLower(id), "swd\\wintun\\") {
-			continue
-		}
-		count++
-		key, err := set.OpenDevRegKey(d, windows.DICS_FLAG_GLOBAL, 0, windows.DIREG_DRV, registry.QUERY_VALUE)
-		if err != nil {
-			fmt.Println("timing idle key_error=1")
-			continue
-		}
-		s, _, err := registry.Key(key).GetStringValue("NetCfgInstanceId")
-		registry.Key(key).Close()
-		if err != nil || s == "" || !strings.EqualFold(a.trialID, s) {
-			fmt.Println("timing idle guid_match=0")
-			continue
-		}
-		var state, problem uint32
-		err = windows.CM_Get_DevNode_Status(&state, &problem, d.DevInst, 0)
-		fmt.Printf("timing idle status=%x problem=%d ok=%t\n", state, problem, err == nil)
-		if !disable && !remove || a.clean() != "" {
-			continue
-		}
-		if disable {
-			p := windows.PropChangeParams{ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_PROPERTYCHANGE), StateChange: windows.DICS_DISABLE, Scope: windows.DICS_FLAG_GLOBAL}
-			err = set.SetClassInstallParams(d, &p.ClassInstallHeader, uint32(unsafe.Sizeof(p)))
-			if err == nil {
-				err = set.CallClassInstaller(windows.DIF_PROPERTYCHANGE, d)
-			}
-		} else {
-			p := windows.RemoveDeviceParams{ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_REMOVE), Scope: windows.DI_REMOVEDEVICE_GLOBAL}
-			err = set.SetClassInstallParams(d, &p.ClassInstallHeader, uint32(unsafe.Sizeof(p)))
-			if err == nil {
-				err = set.CallClassInstaller(windows.DIF_REMOVE, d)
-			}
-		}
-		flags := uint32(0)
-		if o, _ := set.DeviceInstallParams(d); o != nil {
-			flags = uint32(o.Flags)
-		}
-		errno, _ := err.(syscall.Errno)
-		fmt.Printf("timing idle disable=%t remove=%t ok=%t err=%x flags=%x\n", disable, remove, err == nil, uint32(errno), flags)
-	}
-	fmt.Printf("timing idle wintun_count=%d\n", count)
 }
