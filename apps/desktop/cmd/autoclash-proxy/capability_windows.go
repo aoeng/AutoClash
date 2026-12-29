@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"sort"
@@ -157,42 +158,104 @@ func measureDownload(ctx context.Context, engine *core.Process) *int64 {
 	return &rate
 }
 
+const stunHost = "stun.cloudflare.com"
+const stunPort = 3478
+const stunTimeout = 650 * time.Millisecond
+
+type stunTrace struct {
+	associated, opened, sent, packets, invalid, readErrors, timeouts int
+}
+
 func measureSTUN(ctx context.Context, engine *core.Process) *udpMeasurement {
-	result := &udpMeasurement{}
+	return measureSTUNAt(ctx, engine, stunHost, stunPort, stunTimeout)
+}
+
+func measureSTUNAt(ctx context.Context, engine *core.Process, host string, port uint16, timeout time.Duration) *udpMeasurement {
+	result, _ := probeSTUN(ctx, engine, host, port, timeout)
+	return result
+}
+
+// The relay accepts both SOCKS domain and literal-address destinations.
+// Keep control and data sockets paired and scoped to a single selector.
+func probeSTUN(ctx context.Context, engine *core.Process, host string, port uint16, timeout time.Duration) (*udpMeasurement, stunTrace) {
+	var trace stunTrace
 	relay, control, err := openProbeUDP(ctx, engine)
 	if err != nil {
-		return result
+		return &udpMeasurement{}, trace
 	}
+	trace.associated = 1
 	defer control.Close()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "udp4", relay)
 	if err != nil {
-		return result
+		return &udpMeasurement{}, trace
 	}
 	defer conn.Close()
+	header := []byte{0, 0, 0}
+	if addr, err := netip.ParseAddr(host); err == nil && addr.Is4() {
+		header = append(header, 1)
+		header = append(header, addr.AsSlice()...)
+	} else {
+		if len(host) == 0 || len(host) > 255 {
+			return &udpMeasurement{}, trace
+		}
+		header = append(header, 3, byte(len(host)))
+		header = append(header, host...)
+	}
+	header = binary.BigEndian.AppendUint16(header, port)
+	return exchangeSTUN(ctx, conn, header, port, timeout, &trace), trace
+}
+
+func exchangeSTUN(ctx context.Context, conn net.Conn, header []byte, port uint16, timeout time.Duration, trace *stunTrace) *udpMeasurement {
+	result := &udpMeasurement{}
+	trace.opened = 1
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	const destination = "stun.cloudflare.com"
-	header := append([]byte{0, 0, 0, 3, byte(len(destination))}, destination...)
-	header = append(header, 0x0d, 0x96)
 	var previous, jitterSum, latencySum int64
 	var buffer [1500]byte
 	for range stunProbeSamples {
+		if ctx.Err() != nil {
+			break
+		}
 		request := make([]byte, 20)
 		binary.BigEndian.PutUint16(request, 1)
 		binary.BigEndian.PutUint32(request[4:], 0x2112a442)
-		_, _ = rand.Read(request[8:])
-		_ = conn.SetDeadline(time.Now().Add(650 * time.Millisecond))
+		if _, err := rand.Read(request[8:]); err != nil {
+			break
+		}
 		started := time.Now()
+		deadline := started.Add(timeout)
+		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+			deadline = limit
+		}
+		if conn.SetDeadline(deadline) != nil {
+			break
+		}
 		if _, err := conn.Write(append(append([]byte(nil), header...), request...)); err != nil {
 			break
 		}
+		trace.sent++
 		for {
 			n, err := conn.Read(buffer[:])
 			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					trace.timeouts++
+				} else {
+					trace.readErrors++
+				}
 				break
 			}
-			payload := socksPayload(buffer[:n])
-			if len(payload) < 20 || binary.BigEndian.Uint16(payload) != 0x0101 || !bytes.Equal(payload[4:20], request[4:20]) {
+			trace.packets++
+			payload := buffer[:n]
+			if len(header) > 0 {
+				payload = socksPayload(payload)
+				start := n - len(payload)
+				if payload == nil || start < 2 || binary.BigEndian.Uint16(buffer[start-2:start]) != port {
+					trace.invalid++
+					continue
+				}
+			}
+			if !validSTUNResponse(payload, request) {
+				trace.invalid++
 				continue
 			}
 			latency := time.Since(started).Milliseconds()
@@ -211,6 +274,32 @@ func measureSTUN(ctx context.Context, engine *core.Process) *udpMeasurement {
 		result.Jitter = jitterSum / int64(result.Received-1)
 	}
 	return result
+}
+
+func validSTUNResponse(payload, request []byte) bool {
+	if len(request) != 20 || len(payload) < 20 || binary.BigEndian.Uint16(payload) != 0x0101 ||
+		int(binary.BigEndian.Uint16(payload[2:])) != len(payload)-20 || !bytes.Equal(payload[4:20], request[4:]) {
+		return false
+	}
+	mapped := false
+	for data := payload[20:]; len(data) > 0; {
+		if len(data) < 4 {
+			return false
+		}
+		kind, n := binary.BigEndian.Uint16(data), int(binary.BigEndian.Uint16(data[2:]))
+		end := 4 + (n+3)&^3
+		if end > len(data) {
+			return false
+		}
+		if kind == 0x0020 || kind == 1 {
+			if !(n == 8 && data[5] == 1 || n == 20 && data[5] == 2) {
+				return false
+			}
+			mapped = true
+		}
+		data = data[end:]
+	}
+	return mapped
 }
 
 func socksPayload(packet []byte) []byte {
