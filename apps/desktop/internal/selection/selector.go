@@ -30,6 +30,9 @@ type Candidate struct {
 	ProbeSucceeded    bool    `json:"probe_succeeded"`
 	LatencyMillis     int     `json:"latency_ms"`
 	RecentSuccessRate float64 `json:"recent_success_rate"`
+	// Portable ranking is local to one validated round. Never accept an
+	// externally supplied score or persist it as a successful observation.
+	StabilityScore float64 `json:"-"`
 }
 
 // SelectBest returns the successful node with the highest recent same-network

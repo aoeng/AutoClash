@@ -48,7 +48,10 @@ func TestRefreshStreamsAndReconcilesSources(t *testing.T) {
 	})
 	views := make(chan View, 4)
 	done := make(chan RefreshResult, 1)
-	go func() { done <- Refresh(ctx, sources, opts, nil, func(v View) { views <- v }) }()
+	early := make(chan RefreshResult, 1)
+	go func() {
+		done <- RefreshStaged(ctx, sources, opts, nil, func(v View) { views <- v }, func(batch RefreshResult) { early <- batch })
+	}()
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):
@@ -66,6 +69,19 @@ func TestRefreshStreamsAndReconcilesSources(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("fast feed waited on slow feed")
+	}
+	select {
+	case batch := <-early:
+		if !batch.Early || len(batch.Outbounds) != 2 || batch.Feeds != nil || len(batch.Groups) != 1 || batch.Groups[0].SourceID != "f" {
+			t.Fatal("first available source was not pinned independently")
+		}
+		for _, out := range batch.Outbounds {
+			if out.Fields["server"] != "1.1.1.1" {
+				t.Fatal("unresolved preview outlet")
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow source delayed the first pinned outlets")
 	}
 	close(release)
 	first := <-done

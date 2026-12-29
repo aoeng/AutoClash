@@ -5,6 +5,7 @@ package portable
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -155,6 +156,12 @@ func LoadSources(ctx context.Context, sources []Source, options subscription.Fet
 // Refresh has one owner of the incoming feed map. A round works on a private
 // copy so cancellation or a network change can discard it as a unit.
 func Refresh(ctx context.Context, sources []Source, options subscription.FetchOptions, previous Feeds, publish func(View)) RefreshResult {
+	return RefreshStaged(ctx, sources, options, previous, publish, nil)
+}
+
+// RefreshStaged exposes at most one small, pinned preview before slow feeds
+// and the full DNS pass finish. It is never a committed subscription snapshot.
+func RefreshStaged(ctx context.Context, sources []Source, options subscription.FetchOptions, previous Feeds, publish func(View), early func(RefreshResult)) RefreshResult {
 	feeds := make(Feeds, len(sources))
 	type response struct {
 		src  Source
@@ -208,6 +215,12 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 				groups, _, _ := collectFeeds(sources, feeds)
 				publish(NewView(groups, "subscriptions", i+1, len(sources)))
 			}
+			if early != nil && update.err == nil && len(update.feed.nodes) > 0 && (i+1 < len(sources) || len(update.feed.nodes) > 12) {
+				if batch := firstBatch(ctx, update.src, update.feed.nodes, options); len(batch.Outbounds) > 0 && ctx.Err() == nil {
+					early(batch)
+				}
+				early = nil
+			}
 		}
 	}
 	groups, originals, truncated := collectFeeds(sources, feeds)
@@ -218,6 +231,21 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 	if publish != nil {
 		publish(view)
 	}
+	// Share one validated lookup for repeated endpoints, scoped strictly to
+	// this DNS pass. Subscription HTTP destinations and redirects never
+	// consume this cache and each network refresh starts with a clean map.
+	var pins sync.Map
+	pinning := options
+	pinning.LookupHost = func(call context.Context, host string) ([]netip.Addr, error) {
+		resolve, _ := pins.LoadOrStore(host, sync.OnceValues(func() ([]netip.Addr, error) {
+			return subscription.ResolvePublicWith(call, host, options.LookupHost)
+		}))
+		addrs, err := resolve.(func() ([]netip.Addr, error))()
+		if call.Err() != nil {
+			return nil, call.Err()
+		}
+		return addrs, err
+	}
 	prepared := make([]core.Outbound, len(aggregated))
 	jobs := make(chan int)
 	var workers sync.WaitGroup
@@ -227,7 +255,7 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 				if ctx.Err() != nil {
 					continue
 				}
-				prepared[index] = prepareOutbound(ctx, originals[aggregated[index].Node.Fingerprint], options)
+				prepared[index] = prepareOutbound(ctx, originals[aggregated[index].Node.Fingerprint], pinning)
 			}
 		})
 	}
@@ -236,6 +264,9 @@ func Refresh(ctx context.Context, sources []Source, options subscription.FetchOp
 	}
 	close(jobs)
 	workers.Wait()
+	if ctx.Err() != nil {
+		return RefreshResult{Incomplete: true}
+	}
 	var outbounds []core.Outbound
 	// NewView may be in use by the owner. Do not mutate published slices.
 	view.Nodes = slices.Clone(view.Nodes)

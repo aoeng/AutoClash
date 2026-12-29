@@ -134,6 +134,8 @@ type connection struct {
 	sources []portable.Source
 	feeds   portable.Feeds
 	view    portable.View
+	monitor *portable.Monitor
+	initial <-chan portable.RefreshResult
 }
 
 func (c *connection) choice() string {
@@ -186,6 +188,15 @@ func serve(parent context.Context, conn net.Conn) {
 	var pending chan *connection
 	var scan *linuxScan
 	var events <-chan scanEvent
+	var review *portable.Review
+	var reviewed <-chan *portable.Update
+	var cancelReview context.CancelFunc
+	dropReview := func() {
+		if cancelReview != nil {
+			cancelReview()
+		}
+		cancelReview, review, reviewed = nil, nil, nil
+	}
 	var refresh <-chan portable.RefreshResult
 	var cancelRefresh context.CancelFunc
 	var previews <-chan portable.View
@@ -207,18 +218,24 @@ func serve(parent context.Context, conn net.Conn) {
 			}
 		}
 	}
-	stopScan := func() {
+	stopProbe := func() {
 		previews = nil
-		if cancelRefresh != nil {
-			cancelRefresh()
-			refresh, cancelRefresh = nil, nil
-			active.current.Measuring = false
-		}
 		if scan != nil {
 			scan.stop()
 			scan, events = nil, nil
 			active.current.Measuring = false
 		}
+	}
+	stopScan := func() {
+		dropReview()
+		previews = nil
+		if cancelRefresh != nil {
+			cancelRefresh()
+			refresh, cancelRefresh = nil, nil
+			active.initial = nil
+			active.current.Measuring = false
+		}
+		stopProbe()
 	}
 	rescan := func(manual bool) {
 		if scan != nil || active == nil {
@@ -231,7 +248,18 @@ func serve(parent context.Context, conn net.Conn) {
 		}
 		active.current.Show(active.view)
 		tester := portable.Watch(&engineProbe{client: active.engine.Client}, active.view, newPreview())
-		scan = startScan(ctx, active.network, active.groups, history, tester, portable.ScanPlan{Manual: manual, Previous: active.current.Sources, Failed: active.view.Failed})
+		plan := portable.ScanPlan{Manual: manual, Previous: active.current.Sources, Failed: active.view.Failed}
+		if active.initial != nil {
+			// A preview is not a complete sample of its source.
+			plan.Failed = make(map[string]bool)
+			for _, group := range active.groups {
+				plan.Failed[group.SourceID] = true
+			}
+		}
+		if active.current.Node != nil {
+			plan.Priority = active.current.Node.ID
+		}
+		scan = startScan(ctx, active.network, active.groups, history, tester, plan)
 		events = scan.updates
 		active.current.Measuring = true
 	}
@@ -266,7 +294,42 @@ func serve(parent context.Context, conn net.Conn) {
 			done()
 			if !healthy {
 				fail("网络或 TUN 路由已变化，请重新开启")
+				continue
 			}
+			if reviewed == nil && scan == nil && refresh == nil {
+				review = active.monitor.Prepare(active.current, time.Now())
+				if review != nil {
+					job, stop := context.WithCancel(ctx)
+					cancelReview = stop
+					ready := make(chan *portable.Update, 1)
+					reviewed = ready
+					tester := &engineProbe{client: active.engine.Client}
+					go func(r *portable.Review, h *probe.History) {
+						ready <- r.Run(job, h, tester)
+					}(review, history)
+				}
+			}
+		case update := <-reviewed:
+			job := review
+			dropReview()
+			if update == nil || ctx.Err() != nil || !job.Current(active.monitor, active.current, networkID()) {
+				continue
+			}
+			choice := "DIRECT"
+			if update.State.Node != nil {
+				choice = update.State.Node.ID
+			}
+			if choice != active.choice() {
+				change, stop := context.WithTimeout(ctx, 3*time.Second)
+				err := active.engine.Select(change, choice)
+				stop()
+				if err != nil || active.network != networkID() {
+					fail("无法确认节点切换，已停用隧道")
+					continue
+				}
+			}
+			active.current, active.best, active.monitor, history = update.State, update.Best, update.Monitor, update.History
+			emit(active.current)
 		case view := <-previews:
 			preview := state{State: "connecting"}
 			if active != nil {
@@ -276,6 +339,9 @@ func serve(parent context.Context, conn net.Conn) {
 			preview.Show(view)
 			emit(preview)
 		case batch := <-refresh:
+			manual := active.initial == nil
+			active.initial = nil
+			stopProbe()
 			cancelRefresh()
 			refresh, cancelRefresh, previews = nil, nil, nil
 			active.current.Measuring = false
@@ -318,7 +384,8 @@ func serve(parent context.Context, conn net.Conn) {
 				active.current.Message = "部分来源或节点未能载入"
 			}
 			active.feeds, active.groups, active.view = batch.Feeds, batch.Groups, batch.View
-			rescan(true)
+			active.monitor = nil
+			rescan(manual)
 			emit(active.current)
 		case event := <-events:
 			if !active.applyScan(ctx, event) {
@@ -326,14 +393,22 @@ func serve(parent context.Context, conn net.Conn) {
 				continue
 			}
 			if event.first == nil {
-				stopScan()
+				stopProbe()
+				if active.initial != nil {
+					active.current.Measuring = true
+				}
 				if event.err == nil {
 					history = event.samples
+					active.monitor = portable.NewMonitor(active.network, active.groups, active.current, time.Now())
 				}
 			}
 			emit(active.current)
 		case ready := <-pending:
-			stopJob()
+			if ready != nil && ready.initial != nil {
+				refresh, cancelRefresh = ready.initial, stopJob
+			} else {
+				stopJob()
+			}
 			pending = nil
 			if ready == nil {
 				fail("无法启动 Linux 隧道，请检查内核、网卡和 TUN 权限")
@@ -351,6 +426,7 @@ func serve(parent context.Context, conn net.Conn) {
 				emit(state{State: "stopped"})
 			case "start":
 				closeSession()
+				history = probe.NewHistory(20)
 				rules, ok := portable.ParseRules(request.Rules)
 				if !ok || len(request.Sources) > 128 {
 					fail("请检查代理规则和订阅数量")
@@ -373,6 +449,7 @@ func serve(parent context.Context, conn net.Conn) {
 					active.current.Progress = nil
 					active.current.Message = "已取消测速"
 				} else if scan == nil && refresh == nil {
+					dropReview()
 					job, stop := context.WithTimeout(ctx, 10*time.Minute)
 					cancelRefresh = stop
 					results := make(chan portable.RefreshResult, 1)
@@ -388,6 +465,7 @@ func serve(parent context.Context, conn net.Conn) {
 				if active == nil {
 					continue
 				}
+				dropReview()
 				if !active.choose(ctx, request) {
 					fail("无法确认节点切换，已停用隧道")
 					continue

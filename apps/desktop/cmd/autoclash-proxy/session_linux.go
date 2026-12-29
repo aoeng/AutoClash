@@ -50,11 +50,13 @@ type engineProbe struct {
 }
 
 func (p *engineProbe) Probe(ctx context.Context, node subscription.Node) probe.Outcome {
-	delay, ok, err := p.client.Delay(ctx, "", node.Fingerprint, "https://www.gstatic.com/generate_204", 4500*time.Millisecond)
-	if err != nil || !ok {
-		return probe.Outcome{Err: "https"}
+	if node.Fingerprint == "" {
+		return probe.Outcome{Err: "config"}
 	}
-	return probe.Outcome{Succeeded: true, LatencyMillis: delay}
+	return portable.VerifyHTTPS(ctx, func(call context.Context, target string, timeout time.Duration) (int, bool) {
+		ms, ok, err := p.client.Delay(call, "", node.Fingerprint, target, timeout)
+		return ms, ok && err == nil
+	})
 }
 
 func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rule, noCDN bool, show func(portable.View)) *connection {
@@ -62,7 +64,20 @@ func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rul
 	if network == "" {
 		return nil
 	}
-	batch := portable.Refresh(ctx, sources, subscription.FetchOptions{NoCDN: noCDN}, nil, show)
+	// Keep slow feeds and the long DNS tail off the launch path. The host
+	// owns this private stream until it accepts or cancels the full refresh.
+	batches := make(chan portable.RefreshResult, 2)
+	go func() {
+		batches <- portable.RefreshStaged(ctx, sources, subscription.FetchOptions{NoCDN: noCDN}, nil, show, func(first portable.RefreshResult) { batches <- first })
+	}()
+	batch := <-batches
+	if batch.Early {
+		select {
+		case full := <-batches:
+			batch = full
+		default:
+		}
+	}
 	groups, outbounds, incomplete := batch.Groups, batch.Outbounds, batch.Incomplete
 	if ctx.Err() != nil || network != networkID() {
 		return nil
@@ -85,6 +100,9 @@ func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rul
 		}
 	}()
 	c := &connection{engine: engine, network: network, groups: groups, current: state{State: "direct"}, sources: sources, feeds: batch.Feeds, view: batch.View}
+	if batch.Early {
+		c.initial = batches
+	}
 	c.current.Show(batch.View)
 	if incomplete {
 		c.current.Message = "部分来源或节点未能载入"
