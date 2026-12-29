@@ -36,25 +36,26 @@ func TestHostedReconnectTimings(t *testing.T) {
 	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
 	}}
-	present := func(a *adapterLease) bool {
+	instances := make(map[*adapterLease]string)
+	capture := func(a *adapterLease) {
 		t.Helper()
 		set, err := presentNetworkDevices()
 		if err != nil {
 			t.Fatal("cannot query PnP")
 		}
 		defer set.Close()
-		d, err := a.findDevice(set)
-		if err != nil {
+		_, instance := a.findDevice(set)
+		if instance == "" {
 			t.Fatal("cannot identify PnP device")
 		}
-		return d != nil
+		instances[a] = instance
 	}
 	removed := func(a *adapterLease) {
 		t.Helper()
 		until := time.Now().Add(4 * time.Second)
 		for time.Now().Before(until) {
 			v4, v6 := preferredInterfaces()
-			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && !present(a) {
+			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && deviceRemoved(instances[a]) {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -111,6 +112,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 		stop()
 		if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
 			t.Fatal("DNS failed")
+		}
+		if instances[a] == "" {
+			capture(a)
 		}
 		time.Sleep(hold)
 		stopping := time.Now()
@@ -173,9 +177,6 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		t.Logf("timing prepared warmup_ms=%d", time.Since(warming).Milliseconds())
 		checkIdle(initial)
-		if !present(initial) {
-			t.Fatal("missing original PnP device")
-		}
 		cycle("prepared", 0, initial, 0)
 		if scenario == "rapid" {
 			var samples []int64
@@ -240,6 +241,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		t.Fatal("stale lease")
 	}
 	last := p.adapter
+	capture(last)
 	if windows.TerminateJobObject(p.job, 1) != nil {
 		t.Fatal("termination failed")
 	}

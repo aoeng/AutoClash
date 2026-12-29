@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -186,7 +187,7 @@ func TestHostedIdleStandby(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	id, network := readIdleDevice(t, true), networkID()
-	if id.luid == 0 || network == "" {
+	if id.luid == 0 || network == "" || !hostedWintunPresent(t) {
 		t.Fatal("client did not prewarm Wintun")
 	}
 	id.check(t, network)
@@ -215,12 +216,43 @@ func TestHostedIdleStandby(t *testing.T) {
 	id.check(t, network)
 }
 
+// The isolated VM must start and end without even a disabled SWD Wintun
+// device. A disabled adapter can disappear from the IP tables first.
+func hostedWintunPresent(t *testing.T) bool {
+	t.Helper()
+	class, err := windows.GUIDFromString("{4d36e972-e325-11ce-bfc1-08002be10318}")
+	if err != nil {
+		t.Fatal("invalid network class")
+	}
+	set, err := windows.SetupDiGetClassDevsEx(&class, "", 0, windows.DIGCF_PRESENT, 0, "")
+	if err != nil {
+		t.Fatal("cannot query network devices")
+	}
+	defer set.Close()
+	for i := 0; ; i++ {
+		d, err := set.EnumDeviceInfo(i)
+		if err == windows.ERROR_NO_MORE_ITEMS {
+			return false
+		}
+		if err != nil {
+			t.Fatal("cannot enumerate network devices")
+		}
+		instance, err := set.DeviceInstanceID(d)
+		if err != nil {
+			t.Fatal("cannot query device instance")
+		}
+		if strings.HasPrefix(strings.ToLower(instance), "swd\\wintun\\") {
+			return true
+		}
+	}
+}
+
 // Called both before starting the UI and after terminating it, while the
 // service is still running. A down but orphaned interface is a failure.
 func TestHostedIdleReleased(t *testing.T) {
 	idleCloudDuration(t)
 	deadline := time.Now().Add(8 * time.Second)
-	for readIdleDevice(t, false).luid != 0 {
+	for readIdleDevice(t, false).luid != 0 || hostedWintunPresent(t) {
 		if time.Now().After(deadline) {
 			t.Fatal("standby adapter remains without a client")
 		}

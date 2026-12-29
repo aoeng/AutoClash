@@ -170,14 +170,14 @@ func (a *adapterLease) remove() bool {
 	if a.handle == 0 {
 		return true
 	}
-	a.disableBeforeClose()
+	instance := a.disableBeforeClose()
 	a.closeAdapter.Call(a.handle)
 	a.handle = 0
 	// Closing the creating handle has no return value. Windows may finish
 	// removing the interface asynchronously, even after it reports down.
 	until := time.Now().Add(4 * time.Second)
 	for a.luid != 0 && time.Now().Before(until) {
-		if a.checkInterface(false) == "missing" {
+		if a.checkInterface(false) == "missing" && (instance == "" || deviceRemoved(instance)) {
 			return true
 		}
 		time.Sleep(50 * time.Millisecond)

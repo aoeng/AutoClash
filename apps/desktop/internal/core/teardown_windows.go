@@ -23,14 +23,11 @@ func (a *adapterLease) ownsDevice(instance, config string) bool {
 
 // Match only the SWD Wintun device whose driver key identifies the exact
 // interface returned by our creating handle. Never act on a friendly name.
-func (a *adapterLease) findDevice(set windows.DevInfo) (*windows.DevInfoData, error) {
+func (a *adapterLease) findDevice(set windows.DevInfo) (*windows.DevInfoData, string) {
 	for i := 0; ; i++ {
 		d, err := set.EnumDeviceInfo(i)
-		if err == windows.ERROR_NO_MORE_ITEMS {
-			return nil, nil
-		}
 		if err != nil {
-			return nil, err
+			return nil, ""
 		}
 		instance, err := set.DeviceInstanceID(d)
 		if err != nil || !wintunInstance(instance) {
@@ -44,7 +41,7 @@ func (a *adapterLease) findDevice(set windows.DevInfo) (*windows.DevInfoData, er
 		config, _, err := key.GetStringValue("NetCfgInstanceId")
 		key.Close()
 		if err == nil && a.ownsDevice(instance, config) {
-			return d, nil
+			return d, instance
 		}
 	}
 }
@@ -58,22 +55,45 @@ func presentNetworkDevices() (windows.DevInfo, error) {
 	return windows.SetupDiGetClassDevsEx(&class, "", 0, windows.DIGCF_PRESENT, 0, "")
 }
 
+// A disabled device can vanish from IP Helper before PnP removal. Check
+// the original instance ID directly, since its driver key may be gone.
+func deviceRemoved(instance string) bool {
+	if !wintunInstance(instance) {
+		return false
+	}
+	set, err := presentNetworkDevices()
+	if err != nil {
+		return false
+	}
+	defer set.Close()
+	for i := 0; ; i++ {
+		d, err := set.EnumDeviceInfo(i)
+		if err != nil {
+			return err == windows.ERROR_NO_MORE_ITEMS
+		}
+		id, err := set.DeviceInstanceID(d)
+		if err != nil || strings.EqualFold(id, instance) {
+			return false
+		}
+	}
+}
+
 // Closing a long-lived adapter directly can leave a stale IP Helper entry
 // even when PnP has already removed the device. Disable it while we still
 // own the creating handle, only on final teardown, never on parking.
 // If any check fails, fall back to WintunCloseAdapter alone.
-func (a *adapterLease) disableBeforeClose() {
+func (a *adapterLease) disableBeforeClose() string {
 	if !a.reusable || a.guid == (windows.GUID{}) {
-		return
+		return ""
 	}
 	set, err := presentNetworkDevices()
 	if err != nil {
-		return
+		return ""
 	}
 	defer set.Close()
-	d, err := a.findDevice(set)
-	if err != nil || d == nil || a.detached() != "" {
-		return
+	d, instance := a.findDevice(set)
+	if d == nil || a.detached() != "" {
+		return instance
 	}
 	params := windows.PropChangeParams{
 		ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_PROPERTYCHANGE),
@@ -83,4 +103,5 @@ func (a *adapterLease) disableBeforeClose() {
 	if set.SetClassInstallParams(d, &params.ClassInstallHeader, uint32(unsafe.Sizeof(params))) == nil {
 		_ = set.CallClassInstaller(windows.DIF_PROPERTYCHANGE, d)
 	}
+	return instance
 }
