@@ -73,7 +73,7 @@ func (s *tunnelStandby) prepareIdle(ctx context.Context, binary string, resident
 			return nil
 		}
 		if a.clean() == "" {
-			s.idle = s.takeIdle()
+			s.stopExpiry()
 			a.expires = time.Time{}
 			return nil
 		}
@@ -87,14 +87,21 @@ func (s *tunnelStandby) prepareIdle(ctx context.Context, binary string, resident
 	if network == "" || v4 == 0 || resident && !physicalDefault(v4) {
 		return nil
 	}
+	// Avoid repeatedly creating and destroying a device on machines that
+	// cannot establish a clean baseline. Explicit requests can always retry.
+	if resident && time.Now().Before(s.nextAttempt) {
+		return nil
+	}
+	s.nextAttempt = time.Now().Add(5 * time.Minute)
 	a, err := s.create(binary)
 	if err != nil {
 		return nil
-	} // An explicit launch still has the normal creation path.
+	}
 	if ctx.Err() != nil || !a.reusable || a.clean() != "" {
 		a.remove()
 		return nil
 	}
+	s.nextAttempt = time.Time{}
 	s.idle = a
 	return a
 }

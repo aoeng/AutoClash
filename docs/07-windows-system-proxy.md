@@ -11,7 +11,7 @@ pwsh -File .\scripts\build-windows.ps1
 pwsh -File .\artifacts\windows\runtime\install-tun-service.ps1
 ```
 
-从仓库根目录运行以上命令。构建需要 Flutter、Go 和 Visual Studio 桌面 C++ 工具链。Windows x64 使用 PowerShell 7.4+。 [专用引擎构建脚本](../scripts/build-windows-engine.ps1) 固定 Mihomo `v1.19.34`、sing-tun `v0.4.29` 的 Go 模块校验和以及补丁目标的 SHA-256，在独立副本内应用 [Wintun 适配](../scripts/windows-tun/autoclash_windows.go)，用上游 go.mod 和 go.sum 构建 `v1.19.34-autoclash.1`。Wintun `0.14.1` 压缩包单独校验 SHA-256。服务安装脚本还检查 Wintun 的数字签名。[Mihomo 发布记录](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) · [Wintun](https://www.wintun.net/)
+从仓库根目录运行以上命令。构建需要 Flutter、Go 和 Visual Studio 桌面 C++ 工具链。Windows x64 使用 PowerShell 7.4+。 [专用引擎构建脚本](../scripts/build-windows-engine.ps1) 固定 Mihomo `v1.19.34`、sing-tun `v0.4.29` 的 Go 模块校验和以及补丁目标的 SHA-256，在独立副本内应用 [Wintun 适配](../scripts/windows-tun/autoclash_windows.go)，用上游 go.mod 和 go.sum 构建 `v1.19.34-autoclash.2`。Wintun `0.14.1` 压缩包单独校验 SHA-256。服务安装脚本还检查 Wintun 的数字签名。[Mihomo 发布记录](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) · [Wintun](https://www.wintun.net/)
 
 构建结果位于 `apps/client/build/windows/x64/runner/Release`。保留该目录的完整文件，双击 `autoclash.exe`，在首页启停。服务安装在 `C:\Program Files\AutoClash Tun`，只授权执行安装的 Windows 账户连接。更新服务时重新运行安装脚本。需要卸载服务时给该脚本传入 `-Uninstall`。
 

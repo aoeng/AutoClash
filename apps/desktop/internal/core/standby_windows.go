@@ -3,8 +3,10 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,6 +30,7 @@ type tunnelStandby struct {
 	network     func() (string, uint64)
 	idle        *adapterLease
 	timer       *time.Timer
+	nextAttempt time.Time
 	active      *adapterLease
 	resident    bool
 	wasResident bool
@@ -68,11 +71,15 @@ func (s *tunnelStandby) drop() bool {
 	return a.remove()
 }
 
-func (s *tunnelStandby) takeIdle() *adapterLease {
+func (s *tunnelStandby) stopExpiry() {
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
 	}
+}
+
+func (s *tunnelStandby) takeIdle() *adapterLease {
+	s.stopExpiry()
 	a := s.idle
 	s.idle = nil
 	return a
@@ -136,11 +143,31 @@ func (s *tunnelStandby) create(binary string) (*adapterLease, error) {
 		a.remove()
 		return nil, errors.New("invalid Wintun identity")
 	}
+	if os.Getenv("AUTOCLASH_CASE") == "tuned" {
+		fmt.Printf("timing prepared disabled=%t\n", a.disableAutoIPv4())
+	}
 	// Windows supplies link-local IPv6 and may report site-local DNS
 	// placeholders even before the very first Wintun session.
 	// An unknown baseline only disables standby for this adapter.
 	a.reusable = a.checkInterface(true) == "" && a.checkAddresses() == ""
 	return a, nil
+}
+
+// Disable delayed IPv4 autoconfiguration only on the just-created
+// Wintun device. The system's physical interfaces are never modified.
+func (a *adapterLease) disableAutoIPv4() bool {
+	row := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: a.luid}
+	if a.luid == 0 || windows.GetIpInterfaceEntry(&row) != nil || row.InterfaceLuid != a.luid {
+		return false
+	}
+	if row.LinkLocalAddressBehavior == 0 {
+		return true
+	}
+	row.SitePrefixLength = 0         // required by SetIpInterfaceEntry for IPv4
+	row.LinkLocalAddressBehavior = 0 // LinkLocalAlwaysOff
+	proc := windows.NewLazySystemDLL("iphlpapi.dll").NewProc("SetIpInterfaceEntry")
+	status, _, _ := proc.Call(uintptr(unsafe.Pointer(&row)))
+	return status == 0 && windows.GetIpInterfaceEntry(&row) == nil && row.LinkLocalAddressBehavior == 0
 }
 
 var errAdapterStillPresent = errors.New("TUN adapter removal not confirmed")
@@ -203,6 +230,7 @@ func (a *adapterLease) park() bool {
 	}
 	s.active = nil
 	s.idle = a
+	s.nextAttempt = time.Time{}
 	if s.resident {
 		a.expires = time.Time{}
 		return true
@@ -262,7 +290,8 @@ func (a *adapterLease) checkAddresses() string {
 			continue
 		}
 		if row.Address.Family == windows.AF_INET {
-			return "ipv4"
+			ip := netip.AddrFrom4((*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address)).Addr)
+			return fmt.Sprintf("ipv4_local_%t_prefix_%d_suffix_%d_bits_%d", ip.IsLinkLocalUnicast(), row.PrefixOrigin, row.SuffixOrigin, row.OnLinkPrefixLength)
 		}
 		ip := netip.AddrFrom16(row.Address.Addr)
 		if row.Address.Family != windows.AF_INET6 || !ip.IsLinkLocalUnicast() {

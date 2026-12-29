@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.long_idle && '["0","160","4000","fresh","rapid","idle1","idle10","idle30"]' || '["0","160","4000","fresh","rapid"]') }}
+        scenario: [unchanged, tuned]
     runs-on: windows-latest
     timeout-minutes: ${{ startsWith(matrix.scenario, 'idle') && 50 || 20 }}
     steps:
@@ -39,7 +39,8 @@ jobs:
         working-directory: apps/desktop
         env:
           AUTOCLASH_RUNNER: ${{ runner.environment }}
-          AUTOCLASH_TIMING_CASE: '${{ matrix.scenario }}'
+          AUTOCLASH_TIMING_CASE: 'idle1'
+          AUTOCLASH_CASE: '${{ matrix.scenario }}'
           AUTOCLASH_TIMING_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
         run: |
           if (Get-Process autoclash,mihomo,autoclash-proxy -ErrorAction SilentlyContinue) { throw 'Existing client' }
