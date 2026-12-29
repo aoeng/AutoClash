@@ -99,6 +99,10 @@ func (a *adapterLease) disableBeforeClose() string {
 		fmt.Printf("timing idle skip=true nil=%t reason=%s\n", d == nil, a.detached())
 		return instance
 	}
+	if os.Getenv("AUTOCLASH_VARIANT") == "idle_settle" {
+		time.Sleep(2500 * time.Millisecond)
+	}
+	a.diagTable("prior")
 	params := windows.PropChangeParams{
 		ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_PROPERTYCHANGE),
 		StateChange:        windows.DICS_DISABLE,
@@ -113,9 +117,10 @@ func (a *adapterLease) disableBeforeClose() string {
 		flags = uint32(o.Flags)
 	}
 	fmt.Printf("timing idle disable=%t flags=%x\n", err == nil, flags)
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 1; i++ {
 		var state, problem uint32
 		err = windows.CM_Get_DevNode_Status(&state, &problem, d.DevInst, 0)
+		a.diagTable("disabled")
 		reason := a.checkInterface(false)
 		fmt.Printf("timing idle iter=%d status=%x problem=%d ok=%t nic=%s\n", i, state, problem, err == nil, reason)
 		if !strings.Contains(os.Getenv("AUTOCLASH_VARIANT"), "delay") {
@@ -124,4 +129,37 @@ func (a *adapterLease) disableBeforeClose() string {
 		time.Sleep(200 * time.Millisecond)
 	}
 	return instance
+}
+
+func (a *adapterLease) diagTable(phase string) {
+	row := windows.MibIfRow2{InterfaceLuid: a.luid}
+	found := windows.GetIfEntry2Ex(0, &row) == nil
+	if4 := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: a.luid}
+	if6 := windows.MibIpInterfaceRow{Family: windows.AF_INET6, InterfaceLuid: a.luid}
+	v4, v6 := windows.GetIpInterfaceEntry(&if4) == nil, windows.GetIpInterfaceEntry(&if6) == nil
+	ips4, ips6, routes := 0, 0, 0
+	var addrs *windows.MibUnicastIpAddressTable
+	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &addrs) == nil {
+		for _, x := range unsafe.Slice(&addrs.Table[0], addrs.NumEntries) {
+			if x.InterfaceLuid != a.luid {
+				continue
+			}
+			if x.Address.Family == windows.AF_INET {
+				ips4++
+			} else {
+				ips6++
+			}
+		}
+		windows.FreeMibTable(unsafe.Pointer(addrs))
+	}
+	var fw *windows.MibIpForwardTable2
+	if windows.GetIpForwardTable2(windows.AF_UNSPEC, &fw) == nil {
+		for _, x := range fw.Rows() {
+			if x.InterfaceLuid == a.luid {
+				routes++
+			}
+		}
+		windows.FreeMibTable(unsafe.Pointer(fw))
+	}
+	fmt.Printf("timing idle phase=%s found=%t flags=%x admin=%d media=%d v4=%t v6=%t ips4=%d ips6=%d routes=%d\n", phase, found, row.InterfaceAndOperStatusFlags, row.AdminStatus, row.MediaConnectState, v4, v6, ips4, ips6, routes)
 }

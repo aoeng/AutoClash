@@ -61,6 +61,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		v4, v6 := preferredInterfaces()
+		a.diagTable("residue")
 		t.Logf("timing idle nic=%s exit_gone=%t v4=%t v6=%t route=%t", a.checkInterface(false), deviceRemoved(instances[a]), v4 == a.ipv4, v6 == a.ipv6, TunnelReady())
 		t.Fatal("adapter not removed")
 	}
@@ -179,7 +180,11 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		t.Logf("timing prepared warmup_ms=%d", time.Since(warming).Milliseconds())
 		checkIdle(initial)
-		cycle("prepared", 0, initial, 0)
+		if os.Getenv("AUTOCLASH_VARIANT") != "idle_bare" {
+			cycle("prepared", 0, initial, 0)
+		} else {
+			capture(initial)
+		}
 		if scenario == "rapid" {
 			var samples []int64
 			for i := 1; i <= 100; i++ {
@@ -196,7 +201,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 				checkIdle(initial)
 			}
 			t.Logf("timing idle wait_ms=%d", time.Since(started).Milliseconds())
-			cycle("idle", 1, initial, 0)
+			if s := os.Getenv("AUTOCLASH_VARIANT"); s != "idle_nocycle" && s != "idle_bare" {
+				cycle("idle", 1, initial, 0)
+			}
 		}
 		exit()
 		select {
