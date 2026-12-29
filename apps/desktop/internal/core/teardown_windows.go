@@ -79,11 +79,10 @@ func deviceRemoved(instance string) bool {
 }
 
 // Closing a long-lived adapter directly can leave a stale IP Helper entry
-// even when PnP has already removed the device. Refresh the detached virtual
-// device while we still hold its creating handle. A plain disable can
-// leave the same inactive row behind. Never restart a parked or live tunnel.
+// even when PnP has already removed the device. Disable it while we still
+// own the creating handle, only on final teardown, never on parking.
 // If any check fails, fall back to WintunCloseAdapter alone.
-func (a *adapterLease) refreshBeforeClose() string {
+func (a *adapterLease) disableBeforeClose() string {
 	if !a.reusable || a.guid == (windows.GUID{}) {
 		return ""
 	}
@@ -98,11 +97,46 @@ func (a *adapterLease) refreshBeforeClose() string {
 	}
 	params := windows.PropChangeParams{
 		ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_PROPERTYCHANGE),
-		StateChange:        windows.DICS_PROPCHANGE,
+		StateChange:        windows.DICS_DISABLE,
 		Scope:              windows.DICS_FLAG_GLOBAL,
 	}
 	if set.SetClassInstallParams(d, &params.ClassInstallHeader, uint32(unsafe.Sizeof(params))) == nil {
 		_ = set.CallClassInstaller(windows.DIF_PROPERTYCHANGE, d)
 	}
 	return instance
+}
+
+// Windows can retain an NDIS row after the device and both IP bindings
+// have been removed. It must never be lent out or mistaken for a live
+// device. Require positive evidence of removal, not just a down link.
+func (a *adapterLease) released(instance string) bool {
+	if instance != "" && !deviceRemoved(instance) {
+		return false
+	}
+	switch a.checkInterface(false) {
+	case "missing":
+		return true
+	case "":
+		return instance != "" && UnboundWindowsTunnel(a.luid, a.guid)
+	}
+	return false
+}
+
+// UnboundWindowsTunnel checks an inactive interface record. Its caller
+// must separately verify that the PnP device has disappeared.
+func UnboundWindowsTunnel(luid uint64, guid windows.GUID) bool {
+	row := windows.MibIfRow2{InterfaceLuid: luid}
+	const adminDown = 2
+	if luid == 0 || guid == (windows.GUID{}) || windows.GetIfEntry2Ex(0, &row) != nil ||
+		row.InterfaceGuid != guid || row.Type != 53 || row.AdminStatus != adminDown || row.OperStatus != windows.IfOperStatusDown {
+		return false
+	}
+	for _, family := range []uint16{windows.AF_INET, windows.AF_INET6} {
+		ip := windows.MibIpInterfaceRow{InterfaceLuid: luid, Family: family}
+		if windows.GetIpInterfaceEntry(&ip) != windows.ERROR_NOT_FOUND {
+			return false
+		}
+	}
+	a := adapterLease{luid: luid}
+	return a.checkAddresses(false) == "" && a.checkRoutes(false) == ""
 }

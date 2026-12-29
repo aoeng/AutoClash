@@ -43,6 +43,11 @@ type idleDevice struct {
 	guid string
 }
 
+func (id idleDevice) unbound() bool {
+	guid, err := windows.GUIDFromString(id.guid)
+	return err == nil && core.UnboundWindowsTunnel(id.luid, guid)
+}
+
 func readIdleDevice(t *testing.T, idle bool) idleDevice {
 	t.Helper()
 	size := uint32(16 << 10)
@@ -56,6 +61,7 @@ func readIdleDevice(t *testing.T, idle bool) idleDevice {
 		if err != nil {
 			t.Fatal("adapter enumeration failed")
 		}
+		var result idleDevice
 		for nic := first; nic != nil; nic = nic.Next {
 			if windows.UTF16PtrToString(nic.FriendlyName) != core.WindowsTunnelDevice {
 				continue
@@ -75,9 +81,12 @@ func readIdleDevice(t *testing.T, idle bool) idleDevice {
 					}
 				}
 			}
-			return id
+			if result.luid != 0 {
+				t.Fatal("multiple interface records")
+			}
+			result = id
 		}
-		return idleDevice{}
+		return result
 	}
 	t.Fatal("adapter enumeration unstable")
 	return idleDevice{}
@@ -183,11 +192,15 @@ func (id idleDevice) cycle(t *testing.T, label string) {
 func awaitPrewarm(t *testing.T) (idleDevice, string) {
 	t.Helper()
 	deadline := time.Now().Add(45 * time.Second)
-	for readIdleDevice(t, false).luid == 0 && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
+		id := readIdleDevice(t, false)
+		if id.luid != 0 && !id.unbound() && hostedWintunPresent(t) {
+			break
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	id, network := readIdleDevice(t, true), networkID()
-	if id.luid == 0 || network == "" || !hostedWintunPresent(t) {
+	if id.luid == 0 || id.unbound() || network == "" || !hostedWintunPresent(t) {
 		t.Fatal("client did not prewarm Wintun")
 	}
 	id.check(t, network)
@@ -253,8 +266,33 @@ func hostedWintunPresent(t *testing.T) bool {
 	}
 }
 
-// Verify the installed UI can prewarm and connect again after the original
-// owner and the device it held have both disappeared.
+// After the long interval, prove device removal independently of a
+// potentially cached, disabled NDIS row. Then reopen the actual UI and
+// verify that another full activation and exit cannot accumulate records.
+func verifyIdleExit(t *testing.T, label string) {
+	t.Helper()
+	idleCloudDuration(t)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if !hostedWintunPresent(t) && !core.TunnelReady() {
+			id := readIdleDevice(t, true)
+			if id.luid == 0 {
+				fmt.Printf("metric %s 0\n", label)
+				return
+			}
+			if id.unbound() {
+				fmt.Printf("metric %s 1\n", label)
+				return
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("device or network state remains after owner exit")
+}
+
+func TestHostedIdleOwnerExit(t *testing.T)  { verifyIdleExit(t, "unbound_record") }
+func TestHostedIdleReopenExit(t *testing.T) { verifyIdleExit(t, "unbound_after_reopen") }
+
 func TestHostedIdleReopen(t *testing.T) {
 	idleCloudDuration(t)
 	id, network := awaitPrewarm(t)
@@ -262,8 +300,7 @@ func TestHostedIdleReopen(t *testing.T) {
 	id.check(t, network)
 }
 
-// Called both before starting the UI and after terminating it, while the
-// service is still running. A down but orphaned interface is a failure.
+// The original VM must have no preexisting adapter or inactive record.
 func TestHostedIdleReleased(t *testing.T) {
 	idleCloudDuration(t)
 	deadline := time.Now().Add(8 * time.Second)

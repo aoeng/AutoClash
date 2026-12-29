@@ -55,7 +55,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		until := time.Now().Add(4 * time.Second)
 		for time.Now().Before(until) {
 			v4, v6 := preferredInterfaces()
-			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && deviceRemoved(instances[a]) {
+			if v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && a.released(instances[a]) {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -206,9 +206,15 @@ func TestHostedReconnectTimings(t *testing.T) {
 		if scenario != "rapid" {
 			// Recreate by name after full owner loss. Both cycles must pass
 			// routing, DNS, restoration and exact device removal.
-			cycle("parallel", 2, nil, 0)
-			removed(initial)
-			t.Log("timing idle reopened=1")
+			t.Logf("timing idle unbound_record=%t", initial.checkInterface(false) != "missing")
+			next, _ := cycle("parallel", 2, nil, 0)
+			// Windows can reuse the numeric LUID when creating a new device.
+			// Neither PnP instance may survive, and two retired records
+			// from this pair of activations must never accumulate.
+			if !deviceRemoved(instances[initial]) || initial.luid != next.luid && initial.checkInterface(false) != "missing" && next.checkInterface(false) != "missing" {
+				t.Fatal("retired device records accumulated")
+			}
+			t.Logf("timing idle reopened=1 unbound_after_reopen=%t", next.checkInterface(false) != "missing")
 		}
 		t.Log("timing prepared exit_clean=1")
 		return

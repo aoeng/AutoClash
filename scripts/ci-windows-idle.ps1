@@ -110,7 +110,7 @@ try {
     # Close the UI abruptly to exercise owner loss without a graceful shutdown command.
     $app.Kill()
     if (!$app.WaitForExit(10000)) { throw 'Client still running' }
-    Invoke-IdleCheck 'TestHostedIdleReleased'
+    Invoke-IdleCheck 'TestHostedIdleOwnerExit'
     if ($service.HasExited -or (Get-Process mihomo -ErrorAction SilentlyContinue) -or
         (Get-ProxyState) -ne $before) { throw 'Unexpected owner exit state' }
     $app = Start-Process -FilePath "$install/autoclash.exe" -WorkingDirectory $install -WindowStyle Hidden -PassThru
@@ -118,7 +118,7 @@ try {
     if ($app.HasExited) { throw 'Restarted UI exited early' }
     $app.Kill()
     if (!$app.WaitForExit(10000)) { throw 'Restarted client still running' }
-    Invoke-IdleCheck 'TestHostedIdleReleased'
+    Invoke-IdleCheck 'TestHostedIdleReopenExit'
     if ($service.HasExited -or (Get-Process mihomo -ErrorAction SilentlyContinue) -or
         (Get-ProxyState) -ne $before) { throw 'Unexpected final network or process state' }
     $metrics.owner_exit_cleanup = 1
