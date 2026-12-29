@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $OutputFile = [IO.Path]::GetFullPath($OutputFile)
 $work = Join-Path ([IO.Path]::GetTempPath()) ("autoclash-engine-" + [guid]::NewGuid())
-$mod = Join-Path $work 'engine.mod'
+$source = Join-Path $work 'mihomo'
 $copy = Join-Path $work 'sing-tun'
 $oldCgo = $env:CGO_ENABLED
 
@@ -43,10 +43,10 @@ try {
     $src = $src.Replace("r1, _, e1 := syscall.Syscall(procWintunCloseAdapter.Addr(), 1, wintun.handle, 0, 0)`n`tif r1 == 0 {`n`t`terr = e1`n`t}", 'closeAdapter(wintun)')
     [IO.File]::WriteAllText($file, $src)
 
-    Copy-Item go.mod $mod
-    Copy-Item go.sum (Join-Path $work 'engine.sum')
-    go mod edit "-modfile=$mod" "-replace=github.com/metacubex/sing-tun=$copy"
-    go build -mod=readonly "-modfile=$mod" -tags with_gvisor -trimpath -ldflags '-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v1.19.34' -o $OutputFile github.com/metacubex/mihomo
+    Copy-Item -LiteralPath $mihomo -Destination $source -Recurse
+    (Get-Item -LiteralPath "$source/go.mod").IsReadOnly = $false
+    go -C $source mod edit "-replace=github.com/metacubex/sing-tun=../sing-tun"
+    go -C $source build -mod=readonly -tags with_gvisor -trimpath -ldflags '-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v1.19.34' -o $OutputFile .
 } finally {
     $env:CGO_ENABLED = $oldCgo
     Pop-Location
