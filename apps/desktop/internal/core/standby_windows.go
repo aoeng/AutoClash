@@ -43,6 +43,7 @@ type adapterLease struct {
 	refusal      string
 	initialDNS   []netip.Addr
 	linkLocal    netip.Addr
+	renewed      bool
 }
 
 // WithTunnelStandby is for the installed service with a trusted engine
@@ -119,7 +120,7 @@ func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
 	// Windows supplies link-local IPv6 and may report site-local DNS
 	// placeholders even before the very first Wintun session.
 	// An unknown baseline only disables standby for this adapter.
-	a.reusable = a.checkInterface(true) == "" && a.checkAddresses(true)
+	a.reusable = a.checkInterface(true) == "" && a.checkAddresses(true) == ""
 	return a, nil
 }
 
@@ -190,8 +191,8 @@ func (a *adapterLease) clean() string {
 	if reason := a.checkInterface(false); reason != "" {
 		return reason
 	}
-	if !a.checkAddresses(false) {
-		return "ip"
+	if issue := a.checkAddresses(false); issue != "" {
+		return issue
 	}
 	var routes *windows.MibIpForwardTable2
 	if windows.GetIpForwardTable2(windows.AF_UNSPEC, &routes) != nil {
@@ -206,27 +207,40 @@ func (a *adapterLease) clean() string {
 	return ""
 }
 
-func (a *adapterLease) checkAddresses(initial bool) bool {
+func (a *adapterLease) checkAddresses(initial bool) string {
 	var ips *windows.MibUnicastIpAddressTable
 	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &ips) != nil {
-		return false
+		return "address_table"
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(ips))
 	for _, row := range unsafe.Slice(&ips.Table[0], ips.NumEntries) {
 		if row.InterfaceLuid != a.luid {
 			continue
 		}
+		if row.Address.Family == windows.AF_INET {
+			v4 := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address))
+			if netip.AddrFrom4(v4.Addr).IsLinkLocalUnicast() {
+				return "ipv4_local"
+			}
+			if row.PrefixOrigin == windows.IpPrefixOriginManual {
+				return "ipv4_manual"
+			}
+			return "ipv4_other"
+		}
 		ip := netip.AddrFrom16(row.Address.Addr)
-		if row.Address.Family != windows.AF_INET6 || row.PrefixOrigin != windows.IpPrefixOriginWellKnown || !ip.IsLinkLocalUnicast() {
-			return false
+		if row.Address.Family != windows.AF_INET6 || !ip.IsLinkLocalUnicast() {
+			return "ipv6_configured"
+		}
+		if row.PrefixOrigin != windows.IpPrefixOriginWellKnown || row.SuffixOrigin != windows.IpSuffixOriginLinkLayerAddress {
+			return "ipv6_origin"
 		}
 		if initial {
 			a.linkLocal = ip
 		} else if ip != a.linkLocal {
-			return false
+			a.renewed = true
 		}
 	}
-	return true
+	return ""
 }
 
 func (a *adapterLease) checkInterface(initial bool) string {

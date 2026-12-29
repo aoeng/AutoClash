@@ -73,6 +73,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 					t.Fatal("no lease")
 				}
 				reason := a.clean()
+				if a.renewed {
+					t.Log("timing same renewed=1")
+				}
 				if a != owner.idle || reason != "" {
 					t.Errorf("timing same refused=%s after=%s baseline=%t", a.refusal, reason, a.reusable)
 				}
