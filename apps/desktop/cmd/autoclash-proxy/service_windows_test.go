@@ -89,10 +89,22 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 		}
 	}
 	read("stopped")
+	readReady := func(label string) state {
+		t.Helper()
+		s := read("direct")
+		timing := s.TunnelStartup
+		if timing == nil || timing.ControlMS < 0 || timing.EnableMS < 0 || timing.RouteMS < 0 {
+			t.Fatal("invalid service startup timing")
+		}
+		t.Logf("metric %s_control_ms %d", label, timing.ControlMS)
+		t.Logf("metric %s_enable_ms %d", label, timing.EnableMS)
+		t.Logf("metric %s_routes_ms %d", label, timing.RouteMS)
+		return s
+	}
 	started := time.Now()
 	send("start")
 	read("connecting")
-	if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
+	if snapshot := readReady("tun_ready"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
 		t.Fatal("Windows must route traffic through the grouped TUN interface")
 	}
 	t.Log("Windows selected AutoClash TUN with a compound application rule loaded")
@@ -143,10 +155,20 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 	started = time.Now()
 	send("start")
 	read("connecting")
-	if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
+	if snapshot := readReady("tun_reconnect"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
 		t.Fatal("warm reconnect did not activate TUN")
 	}
 	recordTunnelTiming(t, "tun_reconnect", started)
+	checkDNS := func(i int) {
+		t.Helper()
+		probe, stop := context.WithTimeout(ctx, 3*time.Second)
+		defer stop()
+		ips, err := resolver.LookupNetIP(probe, "ip4", "cycle-"+strconv.Itoa(i)+".example.test")
+		if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
+			t.Fatal("DNS failed after reconnect")
+		}
+	}
+	checkDNS(1)
 	// Separate the first reconnect from steady-state toggles. Finish with
 	// the service's recovery path, including its stable uplink check.
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
@@ -163,16 +185,11 @@ func TestInstalledTunServiceSmoke(t *testing.T) {
 			started = time.Now()
 			send("start")
 			read("connecting")
-			if snapshot := read("direct"); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
+			if snapshot := readReady(label); !snapshot.Tunnel || !snapshot.Grouped || !core.TunnelReady() {
 				t.Fatal("repeated reconnect did not activate TUN")
 			}
 			recordTunnelTiming(t, label, started)
-			probe, stop := context.WithTimeout(ctx, 3*time.Second)
-			ips, err := resolver.LookupNetIP(probe, "ip4", "cycle-"+strconv.Itoa(i)+".example.test")
-			stop()
-			if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
-				t.Fatal("DNS failed after reconnect")
-			}
+			checkDNS(i)
 		}
 	}
 	if err := connection.Close(); err != nil {

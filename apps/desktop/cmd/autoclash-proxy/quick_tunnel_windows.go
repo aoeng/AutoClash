@@ -169,7 +169,7 @@ func cachedCandidates(snapshot *recoverySnapshot, nodes []session.SourceNodes, n
 	return candidates
 }
 
-func prepareQuickSession(ctx context.Context, request command, rules []routing.Rule, binary, directory string, tun bool) prepared {
+func prepareQuickSession(ctx context.Context, request command, rules []routing.Rule, binary, directory string, tun bool, stableNetwork string) prepared {
 	fail := func(message string) prepared {
 		return prepared{result: state{State: "failed", Message: message}}
 	}
@@ -180,7 +180,7 @@ func prepareQuickSession(ctx context.Context, request command, rules []routing.R
 	retry := func(reason string) prepared {
 		return prepared{result: state{State: "failed", Message: "等待重新连接", Retry: reason}}
 	}
-	if network == "" {
+	if network == "" || stableNetwork != "" && stableNetwork != network {
 		return retry("network")
 	}
 	if path != nil {
@@ -227,6 +227,12 @@ func prepareQuickSession(ctx context.Context, request command, rules []routing.R
 		return nil
 	}
 	if tun {
+		// Do not take over the routes if the uplink changed while the private
+		// controller started. No TUN has been enabled on this process yet.
+		if ctx.Err() != nil || networkID() != network {
+			engine.Close()
+			return retry("network")
+		}
 		err = engine.StartTunnel(ctx)
 	}
 	if err != nil {

@@ -71,6 +71,17 @@ function Invoke-CheckedTests([string]$Package, [string[]]$Names) {
         if (!($lines -match "^--- PASS: $name ")) { throw "Missing pass for $name" }
     }
     if ($code) { throw 'Go integration failed' }
+    if ($Names -contains 'TestInstalledTunServiceSmoke') {
+        $cycles = @('tun_reconnect','tun_reconnect_2','tun_reconnect_3','tun_reconnect_4','tun_reconnect_5')
+        foreach ($label in ($cycles + @('tun_ready','tun_recovery_service'))) {
+            foreach ($stage in 'ms','control_ms','enable_ms','routes_ms') {
+                if (!$metrics.Contains("${label}_$stage")) { throw "Missing TUN metric for $label" }
+            }
+        }
+        $ordered = @($cycles | ForEach-Object { $metrics["${_}_ms"] } | Sort-Object)
+        $metrics.tun_reconnect_median_ms = $ordered[2]
+        $metrics.tun_reconnect_max_ms = $ordered[4]
+    }
 }
 $serviceOwned = $false
 Push-Location "$PSScriptRoot/../apps/desktop"

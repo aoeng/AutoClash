@@ -40,22 +40,43 @@ func applyOrdinary(parent context.Context, engine *core.Process, node *selection
 	return err == nil && selected == id
 }
 
-func waitForStableUplink(parent context.Context, sample func() string, interval, limit time.Duration) bool {
+// A complete uplink can take the fast path only when all three initial
+// observations agree. Once it changes or disappears, require a full quiet
+// interval, including after an address or DNS change on the same interface.
+func waitForStableUplink(parent context.Context, sample func() uplink, step, quiet, limit time.Duration) string {
 	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
-	previous := sample()
-	for {
+	if ctx.Err() != nil {
+		return ""
+	}
+	first := sample()
+	previous := first.identity()
+	fast := previous != "" && first.gateway != 0 && len(first.addresses) > 0 && len(first.dns) > 0
+	interval := quiet
+	if fast {
+		interval = step
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	for n := 1; ; n++ {
 		select {
 		case <-ctx.Done():
-			return false
-		case <-tick.C:
-			id := sample()
+			return ""
+		case <-timer.C:
+			id := sample().identity()
+			if ctx.Err() != nil {
+				return ""
+			}
 			if id != "" && id == previous {
-				return ctx.Err() == nil
+				if !fast || n == 2 {
+					return id
+				}
+			} else {
+				fast = false
+				interval = quiet
 			}
 			previous = id
+			timer.Reset(interval)
 		}
 	}
 }

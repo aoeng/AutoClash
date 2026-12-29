@@ -73,6 +73,7 @@ type command struct {
 }
 
 type state struct {
+	TunnelStartup  *core.TunnelStartup   `json:"tunnel_startup,omitempty"`
 	State          string                `json:"state"`
 	Rates          *rateFrame            `json:"rates,omitempty"`
 	Temporary      []temporaryRule       `json:"temporary,omitempty"`
@@ -648,7 +649,12 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 			if tun {
 				writeRecovery(output, result.cacheRequest, result.recovery)
 			}
+			if tun && result.process != nil {
+				timing := result.process.StartupTiming()
+				result.result.TunnelStartup = &timing
+			}
 			emit(result.result)
+			current.TunnelStartup = nil
 			if adaptive != nil && adaptive.firstScan(time.Now()) {
 				now := time.Now()
 				adaptive.scheduleSources(ctx, now)
@@ -914,11 +920,15 @@ func prepare(ctx context.Context, request command, binary, directory string,
 	if err != nil {
 		return fail("存在无效的代理域名，请在设置中修正")
 	}
-	if request.Recovering && tun && !waitForStableUplink(ctx, networkID, 750*time.Millisecond, 6*time.Second) {
-		return prepared{result: state{State: "failed", Retry: "network", Message: "等待网络稳定"}}
+	var stableNetwork string
+	if request.Recovering && tun {
+		stableNetwork = waitForStableUplink(ctx, primaryUplink, 100*time.Millisecond, 750*time.Millisecond, 6*time.Second)
+		if stableNetwork == "" {
+			return prepared{result: state{State: "failed", Retry: "network", Message: "等待网络稳定"}}
+		}
 	}
 	if request.QuickStart && (tun || networkID() == "" || capturePhysical() != nil) {
-		return prepareQuickSession(ctx, request, rules, binary, directory, tun)
+		return prepareQuickSession(ctx, request, rules, binary, directory, tun, stableNetwork)
 	}
 	if physicalFrom(ctx) == nil {
 		if path := capturePhysical(); path != nil {
@@ -926,6 +936,9 @@ func prepare(ctx context.Context, request command, binary, directory string,
 		}
 	}
 	network := networkID()
+	if stableNetwork != "" && stableNetwork != network {
+		return prepared{result: state{State: "failed", Retry: "network", Message: "网络已变化"}}
+	}
 	fetchedAt := time.Now()
 	var nodes []session.SourceNodes
 	var outbounds []core.Outbound

@@ -47,14 +47,27 @@ func bestInterface(address unsafe.Pointer) uint32 {
 	return index
 }
 
+// TunnelStartup contains timings only. Routes must be confirmed separately
+// from a successful controller response. No addresses cross the service pipe.
+type TunnelStartup struct {
+	ControlMS int64 `json:"control_ms"`
+	EnableMS  int64 `json:"enable_ms"`
+	RouteMS   int64 `json:"route_ms"`
+}
+
+func (p *Process) StartupTiming() TunnelStartup { return p.startup }
+
 func (p *Process) StartTunnel(ctx context.Context) error {
 	_, originalIPv6 := preferredInterfaces()
 	p.requiresIPv6 = originalIPv6 != 0
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	started := time.Now()
 	if err := p.SetTunnel(ctx, true); err != nil {
 		return errors.New("Mihomo 未接受 TUN 配置")
 	}
+	enabled := time.Now()
+	p.startup.EnableMS = enabled.Sub(started).Milliseconds()
 	// Promptly observe a warm adapter without polling at high frequency
 	// throughout a slow driver installation.
 	pause := 15 * time.Millisecond
@@ -62,6 +75,7 @@ func (p *Process) StartTunnel(ctx context.Context) error {
 	defer timer.Stop()
 	for {
 		if p.TunnelHealthy() {
+			p.startup.RouteMS = time.Since(enabled).Milliseconds()
 			return nil
 		}
 		select {

@@ -75,6 +75,7 @@ func TestCloudPublicNodeSample(t *testing.T) {
 	if len(out) == 0 {
 		t.Fatal("no eligible public node")
 	}
+	pinned := time.Now()
 	var pool probePool
 	lease, _, err := pool.acquire(ctx, binary, path, out)
 	if err != nil {
@@ -82,24 +83,56 @@ func TestCloudPublicNodeSample(t *testing.T) {
 	}
 	defer lease.close()
 	engine := lease.process
-	var delays []int
-	udpTested, udpPassed, replies, bestUDP := 0, 0, 0, int64(0)
+	// Measure through an explicitly selected, read-back proxy. Route
+	// readiness or a DIRECT request alone must not count as a working exit.
+	type verified struct {
+		id string
+		ms int
+		ok bool
+	}
+	results := make(chan verified, len(out))
+	started := time.Now()
 	for _, node := range out {
-		if ctx.Err() != nil {
-			t.Fatal("sample time limit reached")
-		}
-		check, stop := context.WithTimeout(ctx, 5*time.Second)
-		ms, ok, err := engine.Client.Delay(check, "", node.Name, "https://www.gstatic.com/generate_204", 4*time.Second)
-		stop()
-		if err != nil || !ok {
+		go func() {
+			ms, ok, err := verifyHTTPS(ctx, engine.Client, node.Name, 0, false)
+			results <- verified{node.Name, ms, ok && err == nil}
+		}()
+	}
+	var delays []int
+	var usable []string
+	connected := false
+	for range out {
+		r := <-results
+		if !r.ok {
 			continue
 		}
-		delays = append(delays, ms)
+		if len(delays) == 0 {
+			t.Logf("metric first_verified_ms %d", time.Since(started).Milliseconds())
+		}
+		delays = append(delays, r.ms)
+		usable = append(usable, r.id)
+		if !connected {
+			check, stop := context.WithTimeout(ctx, 5*time.Second)
+			if engine.Client.SelectProxy(check, groupName, r.id) == nil {
+				selected, err := engine.Client.SelectedProxy(check, groupName)
+				if err == nil && selected == r.id {
+					_, ok, err := verifyHTTPS(check, engine.Client, groupName, 0, false)
+					if ok && err == nil {
+						connected = true
+						t.Logf("metric first_selected_https_ms %d", time.Since(pinned).Milliseconds())
+					}
+				}
+			}
+			stop()
+		}
+	}
+	udpTested, udpPassed, replies, bestUDP := 0, 0, 0, int64(0)
+	for _, id := range usable {
 		if udpTested >= 3 {
-			continue
+			break
 		}
-		check, stop = context.WithTimeout(ctx, 4*time.Second)
-		if engine.Client.SelectProxy(check, groupName, node.Name) == nil {
+		check, stop := context.WithTimeout(ctx, 4*time.Second)
+		if engine.Client.SelectProxy(check, groupName, id) == nil {
 			udpTested++
 			udp := measureSTUN(check, engine)
 			replies += udp.Received
@@ -119,7 +152,7 @@ func TestCloudPublicNodeSample(t *testing.T) {
 	if udpPassed > 0 {
 		t.Logf("metric best_udp_ms %d", bestUDP)
 	}
-	if len(delays) == 0 || core.TunnelReady() {
+	if !connected || core.TunnelReady() {
 		t.Fatal("no verified HTTPS sample or unexpected tunnel activation")
 	}
 	slices.Sort(delays)

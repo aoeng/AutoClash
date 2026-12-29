@@ -116,18 +116,48 @@ func TestUplinkIgnoresUnrelatedAdapters(t *testing.T) {
 }
 
 func TestWaitForStableRouteAndCancel(t *testing.T) {
-	values := []string{"", "a", "b", "b"}
-	i := 0
-	if !waitForStableUplink(context.Background(), func() string { i++; return values[i-1] }, time.Millisecond, time.Second) || i != 4 {
-		t.Fatal("route was not stable")
+	a := uplink{index: 1, gateway: 2, addresses: []string{"192.0.2.1"}, dns: []string{"192.0.2.2"}}
+	b := a
+	b.dns = []string{"192.0.2.3"}
+	incomplete := a
+	incomplete.gateway = 0
+	for _, tc := range []struct {
+		name string
+		seq  []uplink
+		want uplink
+	}{
+		{"fast", []uplink{a, a, a}, a},
+		{"dns-change", []uplink{a, a, b, b}, b},
+		{"reconnect", []uplink{{}, a, b, b}, b},
+		{"incomplete", []uplink{incomplete, incomplete}, incomplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			i := 0
+			got := waitForStableUplink(t.Context(), func() uplink { i++; return tc.seq[i-1] }, time.Millisecond, 2*time.Millisecond, time.Second)
+			if got != tc.want.identity() || i != len(tc.seq) {
+				t.Fatal("route was not stable")
+			}
+		})
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if waitForStableUplink(ctx, func() string { return "a" }, time.Millisecond, time.Second) {
+	if waitForStableUplink(ctx, func() uplink { t.Fatal("sample after stop"); return a }, time.Millisecond, time.Millisecond, time.Second) != "" {
 		t.Fatal("ignored stop")
 	}
-	if waitForStableUplink(context.Background(), func() string { return "" }, time.Millisecond, 5*time.Millisecond) {
+	if waitForStableUplink(t.Context(), func() uplink { return uplink{} }, time.Millisecond, time.Millisecond, 5*time.Millisecond) != "" {
 		t.Fatal("empty route accepted")
+	}
+	// The fast path cannot be re-armed by two equal samples after a flap.
+	i := 0
+	got := waitForStableUplink(t.Context(), func() uplink {
+		i++
+		if i == 1 {
+			return a
+		}
+		return b
+	}, time.Millisecond, time.Second, 20*time.Millisecond)
+	if got != "" {
+		t.Fatal("accepted changed DNS without full quiet period")
 	}
 }
 

@@ -38,6 +38,7 @@ type Process struct {
 	ProxyFailures  <-chan routing.Group
 	tunErrors      <-chan string
 	requiresIPv6   bool
+	startup        TunnelStartup
 	job            windows.Handle
 	config         Config
 }
@@ -107,6 +108,7 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 	for _, listener := range listeners {
 		_ = listener.Close()
 	}
+	launchStarted := time.Now()
 	if err := cmd.Start(); err != nil {
 		_ = logs.Close()
 		_ = windows.CloseHandle(job)
@@ -158,6 +160,7 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 		process.Close()
 		return nil, err
 	}
+	process.startup.ControlMS = time.Since(launchStarted).Milliseconds()
 	return process, nil
 }
 
