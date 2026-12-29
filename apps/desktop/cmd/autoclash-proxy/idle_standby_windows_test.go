@@ -93,10 +93,24 @@ func (id idleDevice) check(t *testing.T, network string) {
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(ips))
 	for _, row := range unsafe.Slice(&ips.Table[0], ips.NumEntries) {
-		if row.InterfaceLuid == id.luid && (row.Address.Family != windows.AF_INET6 ||
-			row.PrefixOrigin != windows.IpPrefixOriginWellKnown || row.SuffixOrigin != windows.IpSuffixOriginLinkLayerAddress ||
-			!netip.AddrFrom16(row.Address.Addr).IsLinkLocalUnicast()) {
+		if row.InterfaceLuid != id.luid {
+			continue
+		}
+		if row.PrefixOrigin != windows.IpPrefixOriginWellKnown || row.SuffixOrigin != windows.IpSuffixOriginLinkLayerAddress {
 			t.Fatal("standby retained a configured address")
+		}
+		switch row.Address.Family {
+		case windows.AF_INET:
+			v4 := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.Address))
+			if v4.Addr[0] != 169 || v4.Addr[1] != 254 || row.OnLinkPrefixLength != 16 {
+				t.Fatal("unexpected standby IPv4 address")
+			}
+		case windows.AF_INET6:
+			if !netip.AddrFrom16(row.Address.Addr).IsLinkLocalUnicast() {
+				t.Fatal("unexpected standby IPv6 address")
+			}
+		default:
+			t.Fatal("unexpected standby address family")
 		}
 	}
 	var routes *windows.MibIpForwardTable2

@@ -10,7 +10,6 @@ if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $work = Join-Path $env:RUNNER_TEMP 'idle-client'
 $install = Join-Path $work 'client'
 $setup = Join-Path $install 'install-tun-service.ps1'
-$suite = Join-Path $work 'standby.test.exe'
 $report = Join-Path $env:RUNNER_TEMP 'idle'
 $minutes = [int]$env:AUTOCLASH_IDLE_MINUTES
 $proxyKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
@@ -62,24 +61,37 @@ function Write-IdleSample([long]$Milliseconds) {
         Write-Host "Standby verified at $Milliseconds ms, $($metrics.samples) samples"
     }
 }
-function Invoke-IdleCheck([string]$Name) {
-    $check = @{passed=$false}
-    & $suite -test.v "-test.run=^$Name$" -test.timeout=190m 2>&1 | ForEach-Object {
-        if ($_ -match '^idle_sample ([0-9]+)$') { Write-IdleSample ([long]$Matches[1]) }
-        elseif ($_ -match '^metric ([a-z_]+) ([0-9]+)$') {
-            $metrics[$Matches[1]] = [long]$Matches[2]
-            Write-Host $Matches[0]
+function Invoke-IdleCheck([string]$TestName) {
+    $check = @{started=$false; passed=$false}
+    $pattern = '^' + $TestName + '$'
+    Push-Location "$PSScriptRoot/../apps/desktop"
+    try {
+        # Stream test2json events so samples are taken while Wintun is idle.
+        # Use the explicit per-test result, never the package exit code alone.
+        & go test -json -count=1 '-timeout=190m' -run $pattern ./cmd/autoclash-proxy | ForEach-Object {
+            $eventData = ConvertFrom-Json -InputObject $_
+            if ($eventData.Test -eq $TestName) {
+                if ($eventData.Action -eq 'run') { $check.started = $true }
+                if ($eventData.Action -eq 'pass') { $check.passed = $true }
+                if ($eventData.Action -in 'run','skip','pass','fail') {
+                    Write-Host "$TestName $($eventData.Action)"
+                }
+                if ($eventData.Action -eq 'output') {
+                    $line = $eventData.Output.Trim()
+                    if ($line -match '^idle_sample ([0-9]+)$') { Write-IdleSample ([long]$Matches[1]) }
+                    elseif ($line -match '^metric ([a-z_]+) ([0-9]+)$') {
+                        $metrics[$Matches[1]] = [long]$Matches[2]
+                        Write-Host $Matches[0]
+                    }
+                    elseif ($line -match 'idle_standby_windows_test.go:[0-9]+: [a-zA-Z0-9 -]+$') { Write-Host $Matches[0] }
+                }
+            }
         }
-        elseif ($_ -match "^--- PASS: $Name ") { $check.passed = $true }
-        elseif ($_ -match 'idle_standby_windows_test.go:[0-9]+: [a-zA-Z -]+$') { Write-Host $Matches[0] }
-    }
-    if ($LASTEXITCODE -or !$check.passed) { throw "Missing pass for $Name" }
+        if ($LASTEXITCODE -or !$check.started -or !$check.passed) {
+            throw "Incomplete $TestName (exit=$LASTEXITCODE, started=$($check.started), passed=$($check.passed))"
+        }
+    } finally { Pop-Location }
 }
-Push-Location "$PSScriptRoot/../apps/desktop"
-try {
-    go test -c -o $suite ./cmd/autoclash-proxy
-    if ($LASTEXITCODE) { throw 'Cannot compile standby checks' }
-} finally { Pop-Location }
 
 $passed = $false
 $app = $null
