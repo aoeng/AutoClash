@@ -55,13 +55,11 @@ func TestHostedReconnectTimings(t *testing.T) {
 		until := time.Now().Add(4 * time.Second)
 		for time.Now().Before(until) {
 			v4, v6 := preferredInterfaces()
-			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && deviceRemoved(instances[a]) {
+			if v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && a.released(instances[a]) {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		v4, v6 := preferredInterfaces()
-		t.Logf("timing idle nic=%s exit_gone=%t v4=%t v6=%t route=%t", a.checkInterface(false), deviceRemoved(instances[a]), v4 == a.ipv4, v6 == a.ipv6, TunnelReady())
 		t.Fatal("adapter not removed")
 	}
 	checkIdle := func(a *adapterLease) {
@@ -205,6 +203,16 @@ func TestHostedReconnectTimings(t *testing.T) {
 			t.Fatal("resident cleanup timed out")
 		}
 		removed(initial)
+		if scenario != "rapid" {
+			// A retired NDIS row must not block a new connection or build up
+			// across restarts. Recreate by name, then require full disappearance.
+			t.Logf("timing idle unbound_record=%t", initial.checkInterface(false) != "missing")
+			next, _ := cycle("parallel", 2, nil, 0)
+			if initial.checkInterface(false) != "missing" || next.checkInterface(false) != "missing" {
+				t.Fatal("interface records remain after fresh cycle")
+			}
+			t.Log("timing idle reopened=1")
+		}
 		t.Log("timing prepared exit_clean=1")
 		return
 	}

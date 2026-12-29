@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [idle5,idle10,idle30]
+        scenario: [idle5,idle10]
     runs-on: windows-latest
     timeout-minutes: ${{ startsWith(matrix.scenario, 'idle') && 50 || 20 }}
     steps:

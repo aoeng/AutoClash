@@ -145,7 +145,7 @@ func (s *tunnelStandby) create(binary string) (*adapterLease, error) {
 	// Windows supplies link-local IPv6 and may report site-local DNS
 	// placeholders even before the very first Wintun session.
 	// An unknown baseline only disables standby for this adapter.
-	a.reusable = a.checkInterface(true) == "" && a.checkAddresses() == ""
+	a.reusable = a.checkInterface(true) == "" && a.checkAddresses(true) == ""
 	return a, nil
 }
 
@@ -177,7 +177,7 @@ func (a *adapterLease) remove() bool {
 	// removing the interface asynchronously, even after it reports down.
 	until := time.Now().Add(4 * time.Second)
 	for a.luid != 0 && time.Now().Before(until) {
-		if a.checkInterface(false) == "missing" && (instance == "" || deviceRemoved(instance)) {
+		if a.released(instance) {
 			return true
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -245,16 +245,20 @@ func (a *adapterLease) detached() string {
 	if reason := a.checkInterface(false); reason != "" {
 		return reason
 	}
-	if issue := a.checkAddresses(); issue != "" {
+	if issue := a.checkAddresses(true); issue != "" {
 		return issue
 	}
+	return a.checkRoutes(true)
+}
+
+func (a *adapterLease) checkRoutes(allowLocal bool) string {
 	var routes *windows.MibIpForwardTable2
 	if windows.GetIpForwardTable2(windows.AF_UNSPEC, &routes) != nil {
 		return "route_table"
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(routes))
 	for _, row := range routes.Rows() {
-		if row.InterfaceLuid == a.luid && row.Protocol != windows.MIB_IPPROTO_LOCAL {
+		if row.InterfaceLuid == a.luid && (!allowLocal || row.Protocol != windows.MIB_IPPROTO_LOCAL) {
 			return "route"
 		} // MIB_IPPROTO_LOCAL is OS-owned.
 	}
@@ -278,7 +282,7 @@ func automaticLinkLocal(row *windows.MibUnicastIpAddressRow) bool {
 	return false
 }
 
-func (a *adapterLease) checkAddresses() string {
+func (a *adapterLease) checkAddresses(allowAutomatic bool) string {
 	var ips *windows.MibUnicastIpAddressTable
 	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &ips) != nil {
 		return "address_table"
@@ -288,7 +292,7 @@ func (a *adapterLease) checkAddresses() string {
 		if row.InterfaceLuid != a.luid {
 			continue
 		}
-		if !automaticLinkLocal(&row) {
+		if !allowAutomatic || !automaticLinkLocal(&row) {
 			return "configured_ip"
 		}
 	}
