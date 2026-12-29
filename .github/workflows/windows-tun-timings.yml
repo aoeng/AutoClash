@@ -1,16 +1,19 @@
 name: Windows TUN timings
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/tun-timings]
 
 permissions:
   contents: read
 
 jobs:
   profile:
-    if: github.repository == 'aoeng/AutoClash' && github.ref == 'refs/heads/main'
+    if: github.repository == 'aoeng/AutoClash' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/tun-timings')
     strategy:
       fail-fast: false
       matrix:
-        first_reconnect: [same, alternate, settle]
+        first_reconnect: [control, patch, lease]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -41,5 +44,6 @@ jobs:
               "- $timing" | Add-Content $env:GITHUB_STEP_SUMMARY
             }
             if ($line -match '(reconnect_windows_test.go:[0-9]+):') { Write-Host $Matches[1] }
+            if ($line -match 'enable failed|route timeout|TUN interface|TUN adapter|disable failed|still up|TUN.*失败') { Write-Host 'Tunnel validation failed' }
           }
           if ($code -or !($result -match '^--- PASS: TestHostedReconnectTimings ')) { throw 'Incomplete timing run' }
