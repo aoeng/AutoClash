@@ -51,7 +51,7 @@ try {
     (Get-Item -LiteralPath "$source/go.mod").IsReadOnly = $false
     go -C $source mod edit "-replace=github.com/metacubex/sing-tun=../sing-tun"
     if ($LASTEXITCODE) { throw 'Cannot attach patched Windows sources' }
-    go -C $source build -mod=readonly -tags with_gvisor -trimpath -ldflags '-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v1.19.34-autoclash.1' -o $OutputFile .
+    go -C $source build -mod=readonly -tags with_gvisor -trimpath -ldflags '-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=v1.19.34-autoclash.2' -o $OutputFile .
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $OutputFile)) { throw 'Windows engine build failed' }
 } finally {
     $env:CGO_ENABLED = $oldCgo

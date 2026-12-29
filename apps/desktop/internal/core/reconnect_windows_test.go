@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -25,86 +26,16 @@ func TestHostedReconnectTimings(t *testing.T) {
 	if _, err := net.InterfaceByName(WindowsTunnelDevice); err == nil {
 		t.Fatal("refusing existing interface")
 	}
-	hold, err := strconv.Atoi(os.Getenv("AUTOCLASH_FIRST_USE_MS"))
-	if err != nil || (hold != 0 && hold != 160 && hold != 4000) {
-		t.Fatal("unknown first use duration")
-	}
+	scenario := os.Getenv("AUTOCLASH_TIMING_CASE")
 	network := "isolated"
 	var generation uint64
 	serviceCtx, release := WithTunnelStandby(t.Context(), func() (string, uint64) { return network, generation })
 	defer release()
 	owner := serviceCtx.Value(standbyKey{}).(*tunnelStandby)
-	var first *adapterLease
 	dir := t.TempDir()
 	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
 	}}
-	for i := 0; i <= 5; i++ {
-		mode := "same"
-		if i == 0 {
-			mode = "cold"
-		}
-		if !t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(serviceCtx, 25*time.Second)
-			defer cancel()
-			start := time.Now()
-			p, err := Launch(ctx, path, dir, Config{Grouped: true, TunnelDevice: WindowsTunnelDevice})
-			if err != nil {
-				t.Fatal("launch failed")
-			}
-			defer func() {
-				stop := time.Now()
-				a := p.adapter
-				if t.Failed() {
-					_ = p.CloseTunnel()
-					return
-				}
-				if p.StopTunnel() != nil || TunnelReady() {
-					t.Error("disable failed")
-				}
-				select {
-				case <-p.Done:
-				default:
-					t.Error("process retained")
-				}
-				owner.mu.Lock()
-				defer owner.mu.Unlock()
-				if a == nil {
-					t.Fatal("no lease")
-				}
-				reason := a.clean()
-				if a != owner.idle || reason != "" {
-					t.Errorf("timing same refused=%s after=%s baseline=%t", a.refusal, reason, a.reusable)
-				}
-				t.Logf("timing %s cycle=%d stop_ms=%d", mode, i, time.Since(stop).Milliseconds())
-			}()
-			if i == 0 {
-				first = p.adapter
-			} else if p.adapter != first {
-				t.Fatal("unexpected adapter replacement")
-			}
-			if p.StartTunnel(ctx) != nil || !p.TunnelHealthy() {
-				t.Fatal("enable failed")
-			}
-			total := time.Since(start).Milliseconds()
-			timing := p.StartupTiming()
-			t.Logf("timing %s cycle=%d launch_ms=%d enable_ms=%d routes_ms=%d total_ms=%d", mode, i, timing.ControlMS, timing.EnableMS, timing.RouteMS, total)
-			call, stop := context.WithTimeout(ctx, 3*time.Second)
-			ips, err := resolver.LookupNetIP(call, "ip4", "cycle-"+strconv.Itoa(i)+".example.test")
-			stop()
-			if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
-				t.Fatal("DNS failed")
-			}
-			if i == 0 {
-				time.Sleep(time.Duration(hold) * time.Millisecond)
-			}
-		}) {
-			return
-		}
-	}
-
-	// Invalidate a healthy lease, stop a running engine unexpectedly and
-	// check expiration separately. Always wait for actual device removal.
 	removed := func(a *adapterLease) {
 		t.Helper()
 		until := time.Now().Add(4 * time.Second)
@@ -116,6 +47,158 @@ func TestHostedReconnectTimings(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		t.Fatal("adapter not removed")
+	}
+	checkIdle := func(a *adapterLease) {
+		t.Helper()
+		owner.mu.Lock()
+		defer owner.mu.Unlock()
+		if reason := a.clean(); a != owner.idle || reason != "" || TunnelReady() {
+			t.Fatalf("timing same refused=%s after=%s baseline=%t", a.refusal, reason, a.reusable)
+		}
+	}
+
+	// Include scheduling time but record any preparation that happened
+	// before the connect request separately. Every cycle starts a new engine.
+	cycle := func(mode string, i int, want *adapterLease, hold time.Duration) (*adapterLease, int64) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(serviceCtx, 25*time.Second)
+		defer cancel()
+		start := time.Now()
+		var finish func()
+		if mode != "cold" && mode != "same" {
+			finish = PrepareTunnel(ctx, path)
+		}
+		p, err := Launch(ctx, path, dir, Config{Grouped: true, TunnelDevice: WindowsTunnelDevice})
+		if finish != nil {
+			finish()
+		}
+		if err != nil {
+			t.Fatal("launch failed")
+		}
+		a := p.adapter
+		closed := false
+		defer func() {
+			if !closed {
+				_ = p.CloseTunnel()
+			}
+		}()
+		if a == nil || want != nil && a != want {
+			t.Fatal("missing lease or unexpected replacement")
+		}
+		if p.StartTunnel(ctx) != nil || !p.TunnelHealthy() {
+			t.Fatal("enable failed")
+		}
+		total := time.Since(start).Milliseconds()
+		timing := p.StartupTiming()
+		if mode != "rapid" || i == 1 || i%20 == 0 {
+			t.Logf("timing %s cycle=%d launch_ms=%d enable_ms=%d routes_ms=%d total_ms=%d", mode, i, timing.ControlMS, timing.EnableMS, timing.RouteMS, total)
+		}
+		call, stop := context.WithTimeout(ctx, 3*time.Second)
+		ips, err := resolver.LookupNetIP(call, "ip4", "cycle-"+strconv.Itoa(i)+".example.test")
+		stop()
+		if err != nil || len(ips) == 0 || !netip.MustParsePrefix("198.18.0.0/16").Contains(ips[0]) {
+			t.Fatal("DNS failed")
+		}
+		time.Sleep(hold)
+		stopping := time.Now()
+		if mode == "parallel" {
+			err = p.CloseTunnel()
+		} else {
+			err = p.StopTunnel()
+		}
+		closed = true
+		if err != nil || TunnelReady() {
+			t.Fatal("disable failed")
+		}
+		select {
+		case <-p.Done:
+		default:
+			t.Fatal("process retained")
+		}
+		if mode == "parallel" {
+			removed(a)
+		} else {
+			checkIdle(a)
+		}
+		if mode != "rapid" || i == 1 || i%20 == 0 {
+			t.Logf("timing %s cycle=%d stop_ms=%d", mode, i, time.Since(stopping).Milliseconds())
+		}
+		return a, total
+	}
+
+	switch scenario {
+	case "fresh":
+		// Ten fresh adapter creations on one machine, not ten VM boots.
+		var samples []int64
+		for i := 1; i <= 10; i++ {
+			_, elapsed := cycle("parallel", i, nil, 0)
+			samples = append(samples, elapsed)
+		}
+		timingSummary(t, scenario, samples)
+		return
+	case "rapid", "idle1", "idle10", "idle30":
+		clientCtx, exit := context.WithCancel(serviceCtx)
+		done := make(chan struct{})
+		warming := time.Now()
+		go func() {
+			defer close(done)
+			MaintainTunnelStandby(clientCtx, path)
+		}()
+		defer exit()
+		var initial *adapterLease
+		for initial == nil {
+			owner.mu.Lock()
+			initial = owner.idle
+			owner.mu.Unlock()
+			if initial != nil {
+				break
+			}
+			if time.Since(warming) > 20*time.Second {
+				t.Fatal("preparation timed out")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Logf("timing prepared warmup_ms=%d", time.Since(warming).Milliseconds())
+		checkIdle(initial)
+		cycle("prepared", 0, initial, 0)
+		if scenario == "rapid" {
+			var samples []int64
+			for i := 1; i <= 100; i++ {
+				_, elapsed := cycle("rapid", i, initial, 0)
+				samples = append(samples, elapsed)
+			}
+			timingSummary(t, scenario, samples)
+		} else {
+			minutes, _ := strconv.Atoi(scenario[len("idle"):])
+			started := time.Now()
+			until := started.Add(time.Duration(minutes) * time.Minute)
+			for time.Now().Before(until) {
+				time.Sleep(min(10*time.Second, time.Until(until)))
+				checkIdle(initial)
+			}
+			t.Logf("timing idle wait_ms=%d", time.Since(started).Milliseconds())
+			cycle("idle", 1, initial, 0)
+		}
+		exit()
+		select {
+		case <-done:
+		case <-time.After(8 * time.Second):
+			t.Fatal("resident cleanup timed out")
+		}
+		removed(initial)
+		t.Log("timing prepared exit_clean=1")
+		return
+	}
+
+	// Original non-resident comparisons: expiry, network change, wake
+	// generation change and crash cleanup under real Wintun sessions.
+	hold, err := strconv.Atoi(scenario)
+	if err != nil || (hold != 0 && hold != 160 && hold != 4000) {
+		t.Fatal("unknown first use duration")
+	}
+	first, _ := cycle("cold", 0, nil, time.Duration(hold)*time.Millisecond)
+	for i := 1; i <= 5; i++ {
+		cycle("same", i, first, 0)
 	}
 	if hold == 0 {
 		time.Sleep(standbyLifetime + 100*time.Millisecond)
@@ -151,4 +234,12 @@ func TestHostedReconnectTimings(t *testing.T) {
 	p = nil
 	removed(last)
 	t.Log("timing same invalidated=1 crash=1")
+}
+
+func timingSummary(t *testing.T, scenario string, samples []int64) {
+	t.Helper()
+	slices.Sort(samples)
+	n := len(samples)
+	median := (samples[(n-1)/2] + samples[n/2]) / 2
+	t.Logf("timing summary case=%s count=%d median_ms=%d p95_ms=%d max_ms=%d", scenario, n, median, samples[(95*n-1)/100], samples[n-1])
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	encodingBinary "encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,7 @@ import (
 	"autoclash/apps/desktop/internal/routing"
 )
 
-const WindowsEngineVersion = "v1.19.34-autoclash.1"
+const WindowsEngineVersion = "v1.19.34-autoclash.2"
 
 // Process owns one Mihomo child and its private control endpoint.
 type Process struct {
@@ -93,8 +94,8 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
-	var lease *adapterLease
-	defer func() { lease.destroy() }()
+	var standby *tunnelStandby
+	var leaseWriter *os.File
 	if config.ControllerPipe != "" {
 		// Mihomo's default pipe descriptor allows all local users.
 		user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -104,12 +105,23 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 		}
 		cmd.Env = append(cmd.Env, "LISTEN_NAMEDPIPE_SDDL=D:P(A;;GA;;;"+user.User.Sid.String()+")")
 		if s, ok := ctx.Value(standbyKey{}).(*tunnelStandby); ok && config.TunnelDevice == WindowsTunnelDevice {
-			lease, err = s.acquire(binary)
+			// The child starts with TUN disabled. Give only this child a
+			// read-only pipe for the adapter identity, never the owner handle.
+			reader, writer, err := os.Pipe()
 			if err != nil {
 				_ = logs.Close()
 				return nil, err
 			}
-			cmd.Env = append(cmd.Env, leaseEnv+"="+strconv.FormatUint(lease.luid, 10))
+			defer reader.Close()
+			defer writer.Close()
+			fd := reader.Fd()
+			if err := windows.SetHandleInformation(windows.Handle(fd), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
+				_ = logs.Close()
+				return nil, err
+			}
+			cmd.SysProcAttr.AdditionalInheritedHandles = []syscall.Handle{syscall.Handle(fd)}
+			cmd.Env = append(cmd.Env, leaseEnv+"="+strconv.FormatUint(uint64(fd), 10))
+			standby, leaseWriter = s, writer
 		}
 	}
 	job, err := killOnCloseJob()
@@ -167,11 +179,25 @@ func Launch(ctx context.Context, binary, directory string, config Config) (*Proc
 		_ = cmd.Wait()
 		close(process.Done)
 	}()
+	if standby != nil {
+		// Adapter creation, user-space engine initialization and the control
+		// endpoint can now progress in parallel, even on a cold machine.
+		process.adapter, err = standby.acquire(binary)
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			err = encodingBinary.Write(leaseWriter, encodingBinary.LittleEndian, process.adapter.luid)
+		}
+		if err != nil {
+			process.Close()
+			return nil, err
+		}
+	}
 	if err := process.waitReady(ctx); err != nil {
 		process.Close()
 		return nil, err
 	}
-	process.adapter, lease = lease, nil
 	process.startup.ControlMS = time.Since(launchStarted).Milliseconds()
 	return process, nil
 }

@@ -22,6 +22,7 @@ import (
 
 const serviceName = "AutoClashTun"
 const servicePipe = `\\.\pipe\AutoClash.Tun.v1`
+const standbyPipe = `\\.\pipe\AutoClash.Tun.Standby.v1`
 
 // Use read and data-write access without granting FILE_CREATE_PIPE_INSTANCE.
 const pipeClientAccess = windows.GENERIC_READ | windows.FILE_WRITE_DATA
@@ -69,9 +70,10 @@ func (s tunService) Execute(_ []string, requests <-chan svc.ChangeRequest, statu
 	}
 	// Owner can exchange messages with this instance. Only LocalSystem and
 	// administrators can create additional instances of the named pipe.
-	listener, err := winio.ListenPipe(servicePipe, &winio.PipeConfig{
+	pipeConfig := &winio.PipeConfig{
 		SecurityDescriptor: "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x0012008b;;;" + s.owner.String() + ")",
-	})
+	}
+	listener, err := winio.ListenPipe(servicePipe, pipeConfig)
 	if err != nil {
 		return true, 3
 	}
@@ -86,7 +88,7 @@ func (s tunService) Execute(_ []string, requests <-chan svc.ChangeRequest, statu
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		serveClients(ctx, listener, directory, filepath.Join(installDir, "mihomo.exe"))
+		serveClients(ctx, listener, directory, filepath.Join(installDir, "mihomo.exe"), pipeConfig)
 	}()
 	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPowerEvent}
 	statuses <- running
@@ -121,10 +123,40 @@ func (s tunService) Execute(_ []string, requests <-chan svc.ChangeRequest, statu
 	}
 }
 
-func serveClients(ctx context.Context, listener net.Listener, directory, binary string) {
+// A client can release its control pipe on every disconnect. A separate,
+// data-free lifetime pipe is held by the native tray process until exit.
+// Neither pipe can supply a driver path or an adapter identifier.
+func serveStandby(ctx context.Context, listener net.Listener, binary string) {
+	for ctx.Err() == nil {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		owner, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(owner, func() { _ = conn.Close() })
+		done := make(chan struct{})
+		go func() { defer close(done); core.MaintainTunnelStandby(owner, binary) }()
+		var unused [1]byte
+		_, _ = conn.Read(unused[:]) // disconnect or unexpected data ends the lease
+		cancel()
+		stop()
+		_ = conn.Close()
+		<-done
+	}
+}
+
+func serveClients(ctx context.Context, listener net.Listener, directory, binary string, pipeConfig *winio.PipeConfig) {
 	serviceCtx := ctx
 	ctx, release := core.WithTunnelStandby(ctx, func() (string, uint64) { return networkID(), resumeGeneration(serviceCtx) })
 	defer release()
+	// Prewarming is optional. A missing lifetime endpoint must not take
+	// the authenticated control channel or normal startup down with it.
+	if standby, err := winio.ListenPipe(standbyPipe, pipeConfig); err == nil {
+		life, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); serveStandby(life, standby, binary) }()
+		defer func() { cancel(); _ = standby.Close(); <-done }()
+	}
 	history := probe.NewHistory(20)
 	store, _ := storage.OpenHistoryStore(filepath.Join(directory, "https-history.json"))
 	if store != nil {
