@@ -833,13 +833,7 @@ func serve(ctx context.Context, commands <-chan command, output *json.Encoder, d
 					emit(current)
 					continue
 				}
-				adaptive.pool.retain(nil)
-				adaptive.cancelReview()
-				adaptive.resumeSweep = time.Time{}
-				adaptive.force, adaptive.next = true, time.Time{}
-				if adaptive.cancel != nil {
-					adaptive.cancel()
-				}
+				adaptive.requestSweep()
 				initial := adaptive.measurement(adaptive.plan, time.Now(), "subscriptions", "")
 				initial.Initialization, initial.Completed, initial.Total = true, 0, len(adaptive.request.Sources)
 				current.Background = &initial

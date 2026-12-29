@@ -1016,9 +1016,15 @@ func (a *adaptiveSession) commit(ctx context.Context, engine *core.Process, curr
 		}
 	}
 	a.deferred = deferred
+	wasConnected := current.Node != nil
 	updateGroupState(current, plan.states)
 	if current.Node != nil {
 		a.fastRemaining = 0
+	} else if wasConnected {
+		// The last verified exit disappeared. Re-enable the bounded burst
+		// without waiting for the normal busy or tray schedule.
+		a.beginFirstScan(now)
+		a.next = time.Time{}
 	}
 	snapshot.LastSelected = lastAutomaticSelections(plan.states, a.health, now)
 	return snapshot, true, true

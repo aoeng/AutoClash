@@ -111,6 +111,18 @@ func TestVerifiedStandbyCancelsUnneededChecks(t *testing.T) {
 	}
 }
 
+func TestRefreshPreservesInFlightReview(t *testing.T) {
+	task, stop := context.WithCancel(t.Context())
+	defer stop()
+	review, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := adaptiveSession{cancel: stop, review: &checkJob{cancel: cancel}, resumeSweep: time.Now(), next: time.Now()}
+	a.requestSweep()
+	if !a.force || !a.next.IsZero() || !a.resumeSweep.IsZero() || task.Err() == nil || review.Err() != nil || a.review == nil {
+		t.Fatal("refresh must cancel discovery without interrupting failure review")
+	}
+}
+
 func TestPreemptionDetachesBufferedBackgroundAndRespectsCancel(t *testing.T) {
 	job, cancel := context.WithCancel(t.Context())
 	defer cancel()

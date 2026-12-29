@@ -88,6 +88,29 @@ try {
             'TestWaitForStableRouteAndCancel','TestResumeInvalidatesPreviousSession','TestRuleRollbackRequiresConfirmation'
         )
     }
+    Invoke-Scenario 'Quick cache recovery, pending DNS and zero-route rescue' {
+        Invoke-CheckedTests './cmd/autoclash-proxy' @(
+            'TestQuickRecoveryKeepsFullInventoryAndRespectsPolicy','TestQuickRecoveryRejectsStaleOrInvalidSelections',
+            'TestOfflineRefreshPreservesOnlyHealthyLiveChoices','TestQuickRecoveryCancelsSlowBackups',
+            'TestFirstWaveDefersUnresolvedWithoutFailure','TestRescueUsesNewNodesAndStopsOnConnect'
+        )
+    }
+    Invoke-Scenario 'Priority review during a 20k backlog, refresh and deferred game reload' {
+        Invoke-CheckedTests './cmd/autoclash-proxy' @(
+            'TestStandbySourceDiversityPreservesTopRank','TestReviewPreemptsManualSweepDuringDeferredReload',
+            'TestVerifiedStandbyCancelsUnneededChecks','TestRefreshPreservesInFlightReview',
+            'TestPreemptionDetachesBufferedBackgroundAndRespectsCancel','TestPreemptedSweepRetainsOnlyDownloadsAndCommittedWork',
+            'TestSelectorFailoverKeepsGameAndManualChoice','TestShortlistReservationsWithBacklogAndManualProgress',
+            'TestUpkeepDefersHeavyProbes'
+        )
+    }
+    Invoke-Scenario 'Dual HTTPS targets, adaptive timeouts, inconclusive samples and stable ranking' {
+        Invoke-CheckedTests './cmd/autoclash-proxy' @(
+            'TestVerifyHTTPSFallbackKeepsNamedOutbound','TestVerifyTargetsOneBudgetAndCancellation',
+            'TestInconclusiveSampleRecheckedOnlyOnce','TestStabilityScoreUsesOnlyRecentEvidence',
+            'TestStabilityRankingUsesLiveHistoryWithoutOverridingGroupPolicy','TestStabilityImprovementRequiresMargin'
+        )
+    }
     Invoke-Scenario 'Clean installation and same-version reinstall' {
         foreach ($attempt in 1,2) {
             Invoke-Setup $installer.FullName ('/DIR="' + $install + '"')

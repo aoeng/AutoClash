@@ -23,8 +23,10 @@ class _Input extends Fake implements IOSink {
 }
 
 class _OfflineProbe extends Fake implements Process {
+  final input = _Input();
+
   @override
-  final stdin = _Input();
+  IOSink get stdin => input;
   final output = StreamController<List<int>>();
   final exited = Completer<int>();
   int kills = 0;
@@ -83,7 +85,7 @@ void main() {
     await tester.pump();
     controller.toggle();
     await tester.pump();
-    expect(host.probe.stdin.closed, isTrue);
+    expect(host.probe.input.closed, isTrue);
     expect(host.starts, 0);
   }
 

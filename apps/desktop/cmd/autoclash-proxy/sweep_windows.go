@@ -22,6 +22,17 @@ type sweepProgress struct {
 	Checked int `json:"scan_checked,omitempty"`
 }
 
+// A user refresh replaces the discovery batch, not an in-flight failure
+// review. Eligibility is checked again before accepting its replacement.
+func (a *adaptiveSession) requestSweep() {
+	a.pool.retain(nil)
+	a.resumeSweep = time.Time{}
+	a.force, a.next = true, time.Time{}
+	if a.cancel != nil {
+		a.cancel()
+	}
+}
+
 func (a *adaptiveSession) hasUnmeasured(now time.Time) bool {
 	for _, src := range a.request.Sources {
 		item := a.inventory[src.ID]
