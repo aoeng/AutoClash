@@ -1,15 +1,14 @@
 package core
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"golang.org/x/sys/windows"
 	"net"
-	"net/http"
 	"os"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // Explicitly gated: changes the routes of a disposable hosted VM. No service,
@@ -57,22 +56,37 @@ func TestHostedReconnectTimings(t *testing.T) {
 			}
 			launched := time.Now()
 			toggle := p.SetTunnel
-			if strings.HasPrefix(first, "resolver") || strings.HasPrefix(first, "nofake") {
-				toggle = func(ctx context.Context, enabled bool) error {
-					cfg := p.config
-					cfg.DisableTUN = !enabled
-					data, _ := Generate(cfg)
-					if strings.HasPrefix(first, "resolver") {
-						data = bytes.ReplaceAll(data, []byte("- system"), []byte("- 168.63.129.16"))
-					} else {
-						data = bytes.ReplaceAll(data, []byte("fake-ip\n"), []byte("redir-host\n"))
-					}
-					payload, _ := json.Marshal(map[string]string{"payload": string(data)})
-					return p.Client.request(ctx, http.MethodPut, "/configs", payload, nil)
-				}
-			}
 			defer func() {
 				stop := time.Now()
+				if i == 0 && strings.HasPrefix(first, "down") && TunnelReady() {
+					nic, e := net.InterfaceByName(WindowsTunnelDevice)
+					if e != nil || nic.Name != WindowsTunnelDevice || nic.Flags&net.FlagUp == 0 {
+						t.Error("adapter missing")
+					} else {
+						row := windows.MibIfRow{Index: uint32(nic.Index)}
+						if windows.GetIfEntry(&row) != nil || row.Type != 53 || row.AdminStatus != 1 {
+							t.Errorf("timing cold unsupported_type=%d", row.Type)
+						} else {
+							set := windows.NewLazySystemDLL("iphlpapi.dll").NewProc("SetIfEntry")
+							row.AdminStatus = 2
+							code, _, _ := set.Call(uintptr(unsafe.Pointer(&row)))
+							t.Logf("timing cold down_code=%d", code)
+							if code != 0 {
+								t.Error("down failed")
+							}
+							if first == "downwait_dns" {
+								time.Sleep(150 * time.Millisecond)
+							}
+							if first == "downup_dns" {
+								row.AdminStatus = 1
+								code, _, _ = set.Call(uintptr(unsafe.Pointer(&row)))
+								if code != 0 {
+									t.Error("up failed")
+								}
+							}
+						}
+					}
+				}
 				if toggle(ctx, false) != nil {
 					t.Error("disable failed")
 				}
