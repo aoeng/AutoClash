@@ -23,7 +23,7 @@ Mac 双模式客户端使用 [Mac desktop](../.github/workflows/macos-free.yml)�
 
 - **Flutter interaction captures** 使用测试宿主和空订阅，切换主题、打开节点及订阅页。320 × 680 下检查首页、节点、订阅、规则和设置，并用 140% 字号检查规则页工具栏。产物 `flutter-ui-screenshots` 包含十张组件渲染图。字体使用固定版本的 [Noto Sans SC](https://github.com/google/fonts/tree/2894aab31764f10f29c421bdfd2340d3b382d384/ofl/notosanssc)，截图不能证明原生窗口或托盘表现。
 - **Isolated Windows integration** 只在独立的 GitHub 托管 Windows 机器中运行[验收脚本](../scripts/ci-windows-integration.ps1)。它会校验并安装同一工作流的 Windows 包、同版本覆盖安装、启动客户端、切换该机器的系统代理、安装及升级服务、模拟文件延迟释放与超时恢复、短暂接管 TUN、检查 DNS 和断开恢复，最后移除服务和应用。请勿在个人电脑运行。订阅和代理使用受控应答器，公共订阅与外部节点测试保持关闭。TUN 开启后通过 HTTPS 读取本次提交在 GitHub 上的公开 README，验证直连出口。
-- `windows-integration` 包含 Markdown 和 JSON。测试跳过或缺少成功记录也计为失败。场景总耗时包含工具启动开销。单项数据区分界面消息循环就绪、10 秒空闲 CPU 与进程内存、模拟首轮、单节点 DPAPI 缓存恢复、本机 HTTPS、引擎候选复核与切换、TUN 路由就绪、停用和重连。可读取服务子进程创建时间时，另列启动命令到创建引擎、创建引擎到路由就绪两个阶段。服务还上报私有控制管道就绪、启用 TUN 和核对路由各阶段耗时。`tun_reconnect_ms` 为首次重开，`tun_reconnect_median_ms` 和 `tun_reconnect_max_ms` 汇总五次重开，另记 `tun_recovery_service_ms`。`tray_sample_available` 为 0 表示本次未取得托盘样本。每次使用新机器，单次数据仅供定位问题。
+- `windows-integration` 包含 Markdown 和 JSON。测试跳过或缺少成功记录也计为失败。场景总耗时包含工具启动开销。单项数据区分界面消息循环就绪、10 秒空闲 CPU 与进程内存、模拟首轮、单节点 DPAPI 缓存恢复、本机 HTTPS、引擎候选复核与切换、TUN 路由就绪、停用和重连。可读取服务子进程创建时间时，另列启动命令到创建引擎、创建引擎到路由就绪两个阶段。服务还上报私有控制管道就绪、启用 TUN 和核对路由各阶段耗时。`tun_reconnect_ms` 为首次重开，`tun_reconnect_median_ms` 和 `tun_reconnect_max_ms` 汇总五次重开，另记 `tun_recovery_service_ms`。`tun_same_uplink_wake_ms` 记录在测试进程内向服务循环注入唤醒事件后的确认耗时，使用真实 Mihomo 与 Wintun，并检查网卡索引和停止后释放情况。该场景没有实际挂起虚拟机。`tray_sample_available` 为 0 表示本次未取得托盘样本。每次使用新机器，单次数据仅供定位问题。
 
 Windows 日常任务还验证 HTTPS 响应停滞后的缓存、退避和恢复。UDP 测试用真实 Mihomo 混合端口和游戏组，加一个只应答测试报文的回环 SOCKS5 节点。十个弱网报文交替注入 40/80 毫秒延迟、固定丢两个，再模拟连续无应答和恢复。另用合成探针验证选点时考虑丢包、抖动和过期时间。网络损伤只在测试应答端产生，不对整台机器限速。
 
@@ -64,7 +64,7 @@ Windows 日常任务还验证 HTTPS 响应停滞后的缓存、退避和恢复�
 
 ## 待验收
 
-- Windows 安装包及服务 2.10 的首次安装、覆盖、移除和异常恢复。分别测试系统代理和 TUN，核对手选、黑名单与临时规则在后台和重新附加后的行为。
+- Windows 安装包及服务 2.11 的首次安装、覆盖、移除和异常恢复。分别测试系统代理和 TUN，核对手选、黑名单与临时规则在后台和重新附加后的行为。
 - 长时间托盘驻留、连续开关窗口、资源管理器重启、休眠唤醒及切网。记录宿主、助手和内核合计 CPU、工作集及恢复耗时。
 - 五平台工具链及产物检查，移动端和 Apple 的设备签名，公开发布前的许可、隐私和渠道审核。
 - 在独立测试通道验证清单被修改、安装包摘要错误、过期、旧构建号时均拒绝更新。确认启用自动更新后，安装只发生在用户明确退出且网络连接已释放时。
