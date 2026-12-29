@@ -65,6 +65,44 @@ func NewMonitor(network string, groups []session.SourceNodes, state State, now t
 	return m
 }
 
+// Checkpoint publishes only already-installed, verified choices. Discard
+// progress from an interrupted scan without reviving members of an older
+// snapshot. Other pinned candidates remain available for subsequent checks.
+func (m *Monitor) Checkpoint(s State) State {
+	s.Measuring = false
+	s.Progress = nil
+	s.Version = rand.Text()
+	if m == nil {
+		return s
+	}
+	s.Inventory = make([]selection.Candidate, 0, len(m.order))
+	status := make(map[string]SourceStatus)
+	for _, id := range m.order {
+		item := m.nodes[id]
+		n := item.Node
+		row := selection.Candidate{ID: id, Name: n.Name, Country: n.Country, City: n.City, ProbeStatus: "deferred"}
+		if s.Node != nil && s.Node.ID == id && s.Node.ProbeSucceeded {
+			row = *s.Node
+			row.ProbeStatus = "passed"
+		}
+		s.Inventory = append(s.Inventory, row)
+		for _, owner := range item.SourceIDs {
+			q := status[owner]
+			q.Review = s.Sources[owner].Review
+			q.Reduced = q.Review.Reduced()
+			q.Count++
+			if row.ProbeSucceeded {
+				q.Passed++
+				q.Tested++
+				q.Average = row.LatencyMillis
+			}
+			status[owner] = q
+		}
+	}
+	s.Sources = status
+	return s
+}
+
 func (m *Monitor) schedule(s State, now time.Time) {
 	if s.Node != nil {
 		m.attempts = 0
@@ -112,17 +150,22 @@ func (m *Monitor) batch(s State, now time.Time) []subscription.Node {
 	}
 	// Unmeasured nodes first, then rotate over previously measured nodes.
 	if len(nodes) < limit {
-		pending := make(map[string]bool)
+		pending := make(map[string]string)
 		for _, n := range s.Inventory {
 			if n.ProbeStatus == "deferred" || n.ProbeStatus == "queued" {
-				pending[n.ID] = true
+				pending[n.ID] = n.ProbeStatus
 			}
 		}
-		for pass := 0; pass < 2 && len(nodes) < limit; pass++ {
+		// Previously working exits displaced by a shared outage get the
+		// first rescue slots, ahead of deferred and failed candidates.
+		for _, status := range []string{"queued", "deferred", ""} {
+			if len(nodes) >= limit {
+				break
+			}
 			for range m.order {
 				key := m.order[m.cursor]
 				m.cursor = (m.cursor + 1) % len(m.order)
-				if pass > 0 || pending[key] {
+				if status == "" || pending[key] == status {
 					add(key)
 				}
 				if len(nodes) >= limit {
@@ -261,17 +304,19 @@ func (r *Review) merge(result session.Outcome, history *probe.History, now time.
 	next.Sources = maps.Clone(next.Sources)
 	for i, old := range next.Inventory {
 		n, ok := observed[old.ID]
-		if !ok && (next.Node != nil || !old.ProbeSucceeded) {
+		if !ok {
+			if next.Node == nil && old.ProbeSucceeded {
+				// DIRECT makes a previous grant stale. No probe was sent for
+				// this candidate, so it is neither a success nor a failure.
+				next.Inventory[i] = selection.Candidate{ID: old.ID, Name: old.Name, Country: old.Country, City: old.City, ProbeStatus: "queued"}
+			}
 			continue
 		}
-		if ok && n.ProbeSucceeded {
+		n.ProbeStatus = "failed"
+		if n.ProbeSucceeded {
 			n.ProbeStatus = "passed"
-			next.Inventory[i] = n
-		} else {
-			next.Inventory[i].ProbeSucceeded = false
-			next.Inventory[i].ProbeStatus = "failed"
-			next.Inventory[i].LatencyMillis = 0
 		}
+		next.Inventory[i] = n
 	}
 	m.updateSources(&next, observed, now)
 	next.Version = rand.Text()

@@ -120,11 +120,14 @@ func prepare(ctx context.Context, sources []portable.Source, rules []routing.Rul
 // A scan owns both its result channel and its private history. The service
 // loop is the sole writer of the selector and discards canceled channels.
 type scanEvent struct {
-	report  portable.ScanReport
-	first   *selection.Candidate
-	result  session.Outcome
-	samples *probe.History
-	err     error
+	replaces string
+	accepted chan string
+	stale    <-chan struct{}
+	report   portable.ScanReport
+	first    *selection.Candidate
+	result   session.Outcome
+	samples  *probe.History
+	err      error
 }
 
 type linuxScan struct {
@@ -135,15 +138,37 @@ type linuxScan struct {
 
 func startScan(parent context.Context, network string, groups []session.SourceNodes, history *probe.History, tester probe.Prober, plan portable.ScanPlan) *linuxScan {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
-	// At most one early exit and one final result. Teardown never waits on a reader.
-	job := &linuxScan{updates: make(chan scanEvent, 2), cancel: cancel, done: make(chan struct{})}
+	// At most one early exit, one outstanding switch and one final result.
+	// Cancellation must not leave a worker waiting for the service loop.
+	job := &linuxScan{updates: make(chan scanEvent, 3), cancel: cancel, done: make(chan struct{})}
 	samples := probe.NewHistory(20)
 	samples.Restore(history.Snapshot())
 	round := rand.Text()
 	go func() {
 		defer close(job.done)
 		defer cancel()
+		primary := plan.Priority
+		if plan.Guard != nil {
+			guard := *plan.Guard
+			guard.Active = func() string { return primary }
+			guard.Switch = func(call context.Context, old string, n selection.Candidate) {
+				ack := make(chan string, 1)
+				select {
+				case job.updates <- scanEvent{first: &n, replaces: old, accepted: ack, stale: call.Done()}:
+				case <-call.Done():
+					return
+				}
+				select {
+				case primary = <-ack:
+				case <-call.Done():
+				}
+			}
+			plan.Guard = &guard
+		}
 		first := &portable.FirstVerified{Prober: tester, Network: network, Round: round, Ready: func(n selection.Candidate) {
+			if primary == "" {
+				primary = n.ID
+			}
 			job.updates <- scanEvent{first: &n}
 		}}
 		outcome, report, err := portable.Scan(ctx, groups, session.Params{NetworkID: network, RoundID: round, Concurrency: 16}, samples, first, plan)
@@ -157,6 +182,14 @@ func (s *linuxScan) stop() {
 	<-s.done
 }
 
+// Bind monitoring to the installed membership before probing. Due waits
+// while the scan is active and resumes on cancellation or timeout.
+func (c *connection) beginScan(now time.Time) {
+	c.monitor = portable.NewMonitor(c.network, c.groups, c.current, now)
+	c.current.Show(c.view)
+	c.current.Measuring = true
+}
+
 func (c *connection) applyScan(ctx context.Context, update scanEvent) bool {
 	if ctx.Err() != nil || c.network != networkID() {
 		return false
@@ -164,7 +197,17 @@ func (c *connection) applyScan(ctx context.Context, update scanEvent) bool {
 	next := c.current
 	best := c.best
 	if n := update.first; n != nil {
-		if c.current.Node != nil {
+		if update.replaces != "" {
+			select {
+			case <-update.stale:
+				return true
+			default:
+			}
+			if c.choice() != update.replaces || n.NetworkID != c.network || !n.ProbeSucceeded {
+				return true
+			}
+			next.Manual = false
+		} else if c.current.Node != nil {
 			return true
 		}
 		next.Node = n
@@ -172,7 +215,7 @@ func (c *connection) applyScan(ctx context.Context, update scanEvent) bool {
 		next.State = "running"
 		best = *n
 	} else if update.err != nil {
-		c.current.Measuring = false
+		c.current = c.monitor.Checkpoint(c.current)
 		c.current.Message = "测速未完成，保留当前出口"
 		return true
 	} else {

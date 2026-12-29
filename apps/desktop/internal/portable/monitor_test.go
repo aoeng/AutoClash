@@ -70,6 +70,7 @@ func TestPortableReviewsHonorManualAndRequireStandby(t *testing.T) {
 		n := s.Inventory[i]
 		n.ProbeStatus = "passed"
 		n.ProbeSucceeded = true
+		n.NetworkID, n.RoundID, n.LatencyMillis, n.RecentSuccessRate = "wifi", "old", 77, 1
 		s.Nodes = append(s.Nodes, n)
 		s.Inventory[i] = n
 	}
@@ -102,6 +103,46 @@ func TestPortableReviewsHonorManualAndRequireStandby(t *testing.T) {
 	second := r.Run(t.Context(), first.History, reviewTester{})
 	if second == nil || second.State.Node != nil || second.State.State != "direct" || len(second.State.Nodes) > 0 || !second.State.Tunnel {
 		t.Fatal("stale candidate selected without verification")
+	}
+	unseen := second.State.Inventory[9]
+	if unseen.ProbeStatus != "queued" || unseen.ProbeSucceeded || unseen.RoundID != "" || unseen.NetworkID != "" || unseen.LatencyMillis != 0 || unseen.RecentSuccessRate != 0 || second.State.Sources["feed"].Tested != 4 {
+		t.Fatal("unmeasured old successes counted as failures")
+	}
+	rescue := second.Monitor.Prepare(second.State, second.Monitor.next)
+	if rescue == nil || len(rescue.nodes) == 0 || rescue.nodes[0].Fingerprint != "3" {
+		t.Fatal("lost recovery priority for previously healthy nodes")
+	}
+}
+
+func TestGuardedRefreshRechecksWithoutCountingTwice(t *testing.T) {
+	groups, _ := reviewFixture(48)
+	tester := reviewTester{"1": 150, "3": 160}
+	active := "0"
+	switches := 0
+	guard := &SweepGuard{
+		Probe: reviewTester{"1": 140}, Active: func() string { return active },
+		Switch: func(ctx context.Context, old string, n selection.Candidate) {
+			if old != "0" || n.ID != "1" || n.RoundID != "live" || n.NetworkID != "wifi" {
+				t.Fatal("unverified switch")
+			}
+			switches++
+			active = n.ID
+		},
+	}
+	h := probe.NewHistory(10)
+	params := session.Params{NetworkID: "wifi", RoundID: "live", Concurrency: 1}
+	result, report, err := Scan(t.Context(), groups, params, h, tester, ScanPlan{Manual: true, Priority: active, Guard: guard})
+	status := report.Sources["feed"]
+	if err != nil || switches != 1 || status.Passed != 1 || status.Tested != 48 || len(result.Candidates) != 48 || result.Selected.ID != "1" || result.Selected.LatencyMillis != 140 || len(h.Samples("wifi", "1")) != 2 {
+		t.Fatal("guarded scan dropped progress or restored an older observation")
+	}
+	canceled, stop := context.WithCancel(t.Context())
+	defer stop()
+	active = "0"
+	guard.Switch = func(context.Context, string, selection.Candidate) { stop() }
+	_, report, err = Scan(canceled, groups, params, probe.NewHistory(10), tester, ScanPlan{Manual: true, Priority: active, Guard: guard})
+	if err == nil || report.Sources != nil {
+		t.Fatal("interrupted scan committed later data")
 	}
 }
 

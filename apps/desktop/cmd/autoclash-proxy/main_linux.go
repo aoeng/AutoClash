@@ -246,7 +246,7 @@ func serve(parent context.Context, conn net.Conn) {
 			active.current.Measuring = false
 			return
 		}
-		active.current.Show(active.view)
+		active.beginScan(time.Now())
 		tester := portable.Watch(&engineProbe{client: active.engine.Client}, active.view, newPreview())
 		plan := portable.ScanPlan{Manual: manual, Previous: active.current.Sources, Failed: active.view.Failed}
 		if active.initial != nil {
@@ -259,9 +259,11 @@ func serve(parent context.Context, conn net.Conn) {
 		if active.current.Node != nil {
 			plan.Priority = active.current.Node.ID
 		}
+		if manual {
+			plan.Guard = &portable.SweepGuard{Probe: &engineProbe{client: active.engine.Client}}
+		}
 		scan = startScan(ctx, active.network, active.groups, history, tester, plan)
 		events = scan.updates
-		active.current.Measuring = true
 	}
 	var stopJob context.CancelFunc
 	var exited <-chan struct{}
@@ -341,6 +343,9 @@ func serve(parent context.Context, conn net.Conn) {
 		case batch := <-refresh:
 			manual := active.initial == nil
 			active.initial = nil
+			if scan != nil {
+				active.current = active.monitor.Checkpoint(active.current)
+			}
 			stopProbe()
 			cancelRefresh()
 			refresh, cancelRefresh, previews = nil, nil, nil
@@ -384,13 +389,18 @@ func serve(parent context.Context, conn net.Conn) {
 				active.current.Message = "部分来源或节点未能载入"
 			}
 			active.feeds, active.groups, active.view = batch.Feeds, batch.Groups, batch.View
-			active.monitor = nil
+			if len(active.view.Nodes) == 0 {
+				active.monitor = nil
+			}
 			rescan(manual)
 			emit(active.current)
 		case event := <-events:
 			if !active.applyScan(ctx, event) {
 				fail("网络已变化或节点切换失败，已停用隧道")
 				continue
+			}
+			if event.accepted != nil {
+				event.accepted <- active.choice()
 			}
 			if event.first == nil {
 				stopProbe()
@@ -445,6 +455,9 @@ func serve(parent context.Context, conn net.Conn) {
 					continue
 				}
 				if request.Action == "cancel" {
+					if scan != nil {
+						active.current = active.monitor.Checkpoint(active.current)
+					}
 					stopScan()
 					active.current.Progress = nil
 					active.current.Message = "已取消测速"

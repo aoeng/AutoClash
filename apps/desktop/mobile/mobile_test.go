@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"autoclash/apps/desktop/internal/core"
 	"autoclash/apps/desktop/internal/portable"
 	"autoclash/apps/desktop/internal/probe"
 	"autoclash/apps/desktop/internal/selection"
 	"autoclash/apps/desktop/internal/session"
+	"autoclash/apps/desktop/internal/subscription"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
@@ -86,27 +88,112 @@ func TestEarlyExitRespectsSession(t *testing.T) {
 	C.SetHomeDir(t.TempDir())
 	defer tunnel.UpdateProxies(nil, nil)
 	c := &connection{networkID: "one", round: "current", state: portable.State{State: "direct", Tunnel: true, Measuring: true}}
-	fields := map[string]any{"type": "http", "server": "example.org", "port": 8443}
+	fields := map[string]map[string]any{"first": {"type": "http", "server": "example.org", "port": 8443}}
+	groups := []session.SourceNodes{{SourceID: "feed", Nodes: []subscription.Node{{Fingerprint: "first"}}}}
 	n := selection.Candidate{ID: "first", NetworkID: "one", RoundID: "old", ProbeSucceeded: true}
-	c.acceptFirst(t.Context(), n, fields)
+	c.acceptFirst(t.Context(), n, groups, fields)
 	n.NetworkID, n.RoundID = "other", "current"
-	c.acceptFirst(t.Context(), n, fields)
+	c.acceptFirst(t.Context(), n, groups, fields)
 	n.NetworkID = "one"
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	c.acceptFirst(ctx, n, fields)
+	c.acceptFirst(ctx, n, groups, fields)
 	if c.state.Node != nil {
 		t.Fatal("invalid first exit accepted")
 	}
-	c.acceptFirst(t.Context(), n, fields)
+	c.acceptFirst(t.Context(), n, groups, fields)
 	if c.state.Node == nil || !c.state.Measuring || c.state.Version == "" || c.best != "first" {
 		t.Fatal("missing provisional choice")
 	}
 	c.state.Manual = true
 	n.ID = "other"
-	c.acceptFirst(t.Context(), n, fields)
+	c.acceptFirst(t.Context(), n, groups, fields)
 	if !c.state.Manual || c.state.Node.ID != "first" {
 		t.Fatal("replaced manual choice")
+	}
+}
+
+func TestMobileEarlyExitKeepsMonitorOnCancellationAndTimeout(t *testing.T) {
+	log.SetLevel(log.SILENT)
+	C.SetHomeDir(t.TempDir())
+	previous := current
+	defer func() { current = previous; tunnel.UpdateProxies(nil, nil) }()
+	groups := []session.SourceNodes{{SourceID: "fresh", Nodes: []subscription.Node{{Fingerprint: "first"}, {Fingerprint: "backup"}}}}
+	fields := map[string]map[string]any{
+		"first":  {"type": "http", "server": "example.org", "port": 8443},
+		"backup": {"type": "http", "server": "example.org", "port": 8444},
+	}
+	for _, timeout := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		c := &connection{networkID: "wifi", round: "live", cancel: cancel, history: probe.NewHistory(10),
+			previous: []selection.Candidate{{ID: "old"}}, state: portable.State{State: "direct", SystemProxy: true, Measuring: true}}
+		current = c
+		n := selection.Candidate{ID: "first", NetworkID: "wifi", RoundID: "live", ProbeSucceeded: true, LatencyMillis: 42}
+		c.acceptFirst(ctx, n, groups, fields)
+		version := c.state.Version
+		c.state.Show(portable.NewView(groups, "https", 0, 2))
+		if timeout {
+			c.finishRound(ctx, context.DeadlineExceeded, session.Outcome{}, probe.NewHistory(10), nil, false)
+		} else {
+			Command(`{"action":"cancel"}`)
+		}
+		cancel()
+		if c.monitor == nil || c.state.Node == nil || c.state.Node.ID != "first" || c.best != "first" || c.state.Measuring || !c.state.SystemProxy || c.state.Tunnel ||
+			c.state.Version == version || len(c.state.Inventory) != 2 || c.state.Inventory[0].ProbeStatus != "passed" || c.state.Inventory[1].ProbeStatus != "deferred" ||
+			c.fields["first"] == nil || c.fields["backup"] == nil || c.monitor.Prepare(c.state, time.Now().Add(time.Minute)) == nil {
+			t.Fatal("interrupted scan left a live selector without its monitoring checkpoint")
+		}
+	}
+}
+
+func TestRefreshRetiresRemovedOutletBeforeFirstVerified(t *testing.T) {
+	log.SetLevel(log.SILENT)
+	C.SetHomeDir(t.TempDir())
+	defer tunnel.UpdateProxies(nil, nil)
+	a := selection.Candidate{ID: "active", NetworkID: "wifi", RoundID: "old", ProbeSucceeded: true}
+	b := selection.Candidate{ID: "backup", NetworkID: "wifi", RoundID: "live", ProbeSucceeded: true}
+	fields := map[string]map[string]any{
+		a.ID: {"type": "http", "server": "example.org", "port": 8443},
+		b.ID: {"type": "http", "server": "example.org", "port": 8444},
+	}
+	if !replaceNodes([]core.Outbound{{Name: a.ID, Fields: fields[a.ID]}}, a.ID) {
+		t.Fatal("fixture unavailable")
+	}
+	c := connection{networkID: "wifi", round: "live", best: a.ID, state: portable.State{State: "running", Node: &a, Nodes: []selection.Candidate{a}, Manual: true, Tunnel: true, Measuring: true}}
+	batch := portable.RefreshResult{Feeds: portable.Feeds{}, Groups: []session.SourceNodes{{SourceID: "source", Nodes: []subscription.Node{{Fingerprint: a.ID}}}}, View: portable.View{Failed: map[string]bool{"source": true}}}
+	if !c.installBatch(t.Context(), "live", batch, fields) || c.state.Node != &a || !c.state.Manual {
+		t.Fatal("failed download discarded retained membership")
+	}
+	batch.View.Failed = nil
+	batch.Groups = []session.SourceNodes{{SourceID: "source", Nodes: []subscription.Node{{Fingerprint: b.ID}}}}
+	if c.installBatch(t.Context(), "stale", batch, fields) || c.state.Node != &a {
+		t.Fatal("stale batch changed active choice")
+	}
+	if !c.installBatch(t.Context(), "live", batch, fields) || c.state.Node != nil || c.state.Manual || c.state.State != "direct" || c.best != "" || len(c.state.Nodes) > 0 || tunnel.Proxies()[a.ID] != nil {
+		t.Fatal("retired choice remained active")
+	}
+	c.acceptFirst(t.Context(), b, batch.Groups, fields)
+	c.restoreCheckpoint()
+	if c.state.Node == nil || c.state.Node.ID != b.ID || c.monitor == nil || c.best != b.ID || len(c.state.Inventory) != 1 || c.state.Inventory[0].ID != b.ID {
+		t.Fatal("replacement did not take over before the full scan")
+	}
+}
+
+func TestSweepSwitchRequiresMatchingLiveChoice(t *testing.T) {
+	log.SetLevel(log.SILENT)
+	C.SetHomeDir(t.TempDir())
+	defer tunnel.UpdateProxies(nil, nil)
+	groups := []session.SourceNodes{{SourceID: "feed", Nodes: []subscription.Node{{Fingerprint: "backup"}}}}
+	fields := map[string]map[string]any{"backup": {"type": "http", "server": "example.org", "port": 8443}}
+	c := connection{networkID: "wifi", round: "live", state: portable.State{State: "running", Node: &selection.Candidate{ID: "manual"}, Manual: true, Tunnel: true, Measuring: true}}
+	n := selection.Candidate{ID: "backup", NetworkID: "wifi", RoundID: "live", ProbeSucceeded: true}
+	c.installVerified(t.Context(), n, groups, fields, "other")
+	if c.state.Node.ID != "manual" || !c.state.Manual {
+		t.Fatal("overrode new choice")
+	}
+	c.installVerified(t.Context(), n, groups, fields, "manual")
+	if c.state.Node.ID != "backup" || c.state.Manual || !c.state.Measuring || c.monitor == nil {
+		t.Fatal("could not keep measuring after failover")
 	}
 }
 

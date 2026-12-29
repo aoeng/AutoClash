@@ -17,6 +17,7 @@ import (
 	"autoclash/apps/desktop/internal/routing"
 	"autoclash/apps/desktop/internal/selection"
 	"autoclash/apps/desktop/internal/session"
+	"autoclash/apps/desktop/internal/subscription"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
@@ -39,6 +40,7 @@ type connection struct {
 	round        string
 	cancel       context.CancelFunc
 	monitor      *portable.Monitor
+	early        bool
 	fields       map[string]map[string]any
 	stopMonitor  context.CancelFunc
 	cancelReview context.CancelFunc
@@ -135,6 +137,7 @@ func (c *connection) invalidate() {
 	c.state.Measuring = false
 	c.state.Progress = nil
 	c.previous = nil
+	c.early = false
 }
 
 func stopLocked() {
@@ -208,7 +211,7 @@ func Command(request string) string {
 		c.refresh(req.NoCDN, true)
 	case "cancel":
 		if c.cancel != nil {
-			c.state.Inventory, c.state.Version = c.previous, rand.Text()
+			c.restoreCheckpoint()
 		}
 		c.invalidate()
 		c.state.Message = "已取消测速"
@@ -269,27 +272,47 @@ func (c *connection) refresh(noCDN, manual bool) {
 		batch := portable.RefreshStaged(ctx, c.sources, options, previous, show, warm)
 		stopEarly()
 		preview.Wait()
-		c.mu.Lock()
-		if c.state.Node != nil {
-			plan.Priority = c.state.Node.ID
-		}
-		c.mu.Unlock()
 		groups, outbounds, incomplete := batch.Groups, batch.Outbounds, batch.Incomplete
-		if ctx.Err() == nil {
-			show(batch.View)
-		}
 		fields := make(map[string]map[string]any, len(outbounds))
 		for _, out := range outbounds {
 			fields[out.Name] = out.Fields
 		}
+		c.mu.Lock()
+		accepted := c.installBatch(ctx, round, batch, fields)
+		if accepted && c.state.Node != nil {
+			plan.Priority = c.state.Node.ID
+		}
+		c.mu.Unlock()
+		if !accepted {
+			return
+		}
+		show(batch.View)
 		tester := portable.Watch(httpsProbe{fields: fields}, batch.View, show)
 		var prober probe.Prober = tester
 		if runtime.GOOS == "android" || runtime.GOOS == "darwin" {
 			prober = &portable.FirstVerified{Prober: tester, Network: c.networkID, Round: round, Ready: func(n selection.Candidate) {
 				c.mu.Lock()
 				defer c.mu.Unlock()
-				c.acceptFirst(ctx, n, fields[n.ID])
+				c.acceptFirst(ctx, n, groups, fields)
 			}}
+		}
+		if manual && c.stopMonitor != nil {
+			plan.Guard = &portable.SweepGuard{
+				Probe: httpsProbe{fields: fields},
+				Active: func() string {
+					c.mu.Lock()
+					defer c.mu.Unlock()
+					if c.round != round || c.state.Node == nil {
+						return ""
+					}
+					return c.state.Node.ID
+				},
+				Switch: func(call context.Context, old string, n selection.Candidate) {
+					c.mu.Lock()
+					defer c.mu.Unlock()
+					c.installVerified(call, n, groups, fields, old)
+				},
+			}
 		}
 		plan.Failed = batch.View.Failed
 		result, report, err := portable.Scan(ctx, groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6}, history, prober, plan)
@@ -298,9 +321,6 @@ func (c *connection) refresh(noCDN, manual bool) {
 		if c.round != round {
 			return
 		}
-		if err == nil && ctx.Err() == nil {
-			c.feeds = batch.Feeds
-		}
 		c.finishRound(ctx, err, result, history, outbounds, incomplete)
 		if c.history == history {
 			c.state.ApplyReport(report)
@@ -308,6 +328,51 @@ func (c *connection) refresh(noCDN, manual bool) {
 			c.fields = fields
 		}
 	})
+}
+
+// Commit membership before testing. A failed download already carries
+// forward its previous feed. Only authorized, successfully pinned nodes
+// may remain selectable while a long manual sweep runs.
+func (c *connection) installBatch(ctx context.Context, round string, batch portable.RefreshResult, fields map[string]map[string]any) bool {
+	if c.round != round || !c.state.Measuring || batch.Early {
+		return false
+	}
+	if ctx.Err() != nil || batch.Feeds == nil {
+		c.restoreCheckpoint()
+		c.invalidate()
+		c.state.Message = "刷新未完成，保留当前出口"
+		return false
+	}
+	authorized := make(map[string]bool, len(fields))
+	for _, group := range batch.Groups {
+		for _, node := range group.Nodes {
+			if fields[node.Fingerprint] != nil {
+				authorized[node.Fingerprint] = true
+			}
+		}
+	}
+	if c.state.Node != nil && !authorized[c.state.Node.ID] {
+		if !replaceNodes(nil, "DIRECT") {
+			c.invalidate()
+			c.state = portable.State{State: "failed", Message: "无法确认直连出口"}
+			return false
+		}
+		c.state.State, c.state.Node, c.state.Nodes, c.state.Manual = "direct", nil, nil, false
+		c.best = ""
+	} else {
+		c.state.Nodes = slices.DeleteFunc(slices.Clone(c.state.Nodes), func(n selection.Candidate) bool { return !authorized[n.ID] })
+		if c.state.Node != nil && !authorized[c.best] {
+			c.best = c.state.Node.ID
+		}
+	}
+	c.feeds, c.fields = batch.Feeds, fields
+	c.monitor = portable.NewMonitor(c.networkID, batch.Groups, c.state, time.Now())
+	if c.monitor == nil {
+		c.state.Inventory, c.state.Sources = nil, nil
+	}
+	c.state.Version = rand.Text()
+	c.early = true
+	return true
 }
 
 // The preview can run while another subscription or DNS request is pending.
@@ -323,21 +388,46 @@ func (c *connection) preview(ctx context.Context, round string, batch portable.R
 		Ready: func(n selection.Candidate) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			c.acceptFirst(ctx, n, fields[n.ID])
+			c.acceptFirst(ctx, n, batch.Groups, fields)
 		}}
 	_, _ = session.Run(ctx, batch.Groups, session.Params{NetworkID: c.networkID, RoundID: round, Concurrency: 6, FirstSuccessWindow: 100 * time.Millisecond}, history, first)
 }
 
 // Called with c.mu held. Never replace an existing exit during a refresh.
-func (c *connection) acceptFirst(ctx context.Context, n selection.Candidate, fields map[string]any) {
-	if ctx.Err() != nil || n.NetworkID != c.networkID || n.RoundID != c.round || !c.state.Measuring || c.state.Node != nil || !n.ProbeSucceeded || fields == nil {
+func (c *connection) acceptFirst(ctx context.Context, n selection.Candidate, groups []session.SourceNodes, fields map[string]map[string]any) {
+	c.installVerified(ctx, n, groups, fields, "")
+}
+
+func (c *connection) installVerified(ctx context.Context, n selection.Candidate, groups []session.SourceNodes, fields map[string]map[string]any, replaces string) {
+	old := ""
+	if c.state.Node != nil {
+		old = c.state.Node.ID
+	}
+	if ctx.Err() != nil || n.NetworkID != c.networkID || n.RoundID != c.round || !c.state.Measuring || old != replaces || !n.ProbeSucceeded || fields[n.ID] == nil {
 		return
 	}
-	if !replaceNodes([]core.Outbound{{Name: n.ID, Fields: fields}}, n.ID) {
+	authorized := slices.ContainsFunc(groups, func(g session.SourceNodes) bool {
+		return slices.ContainsFunc(g.Nodes, func(node subscription.Node) bool { return node.Fingerprint == n.ID })
+	})
+	if !authorized || !replaceNodes([]core.Outbound{{Name: n.ID, Fields: fields[n.ID]}}, n.ID) {
 		return
 	}
 	c.state.State, c.state.Node, c.state.Nodes, c.state.Version = "running", &n, []selection.Candidate{n}, rand.Text()
 	c.best = n.ID
+	c.state.Manual = false
+	// The early exit is live. Keep its exact authorized snapshot ready even
+	// if the remaining DNS/HTTPS work times out or the user cancels it.
+	c.monitor = portable.NewMonitor(c.networkID, groups, c.state, time.Now())
+	c.fields = fields
+	c.early = true
+}
+
+func (c *connection) restoreCheckpoint() {
+	if c.early {
+		c.state = c.monitor.Checkpoint(c.state)
+		return
+	}
+	c.state.Inventory, c.state.Version = c.previous, rand.Text()
 }
 
 // The source list and physical network are immutable for this connection.
@@ -345,7 +435,7 @@ func (c *connection) acceptFirst(ctx context.Context, n selection.Candidate, fie
 func (c *connection) finishRound(ctx context.Context, err error, result session.Outcome, history *probe.History, outbounds []core.Outbound, incomplete bool) {
 	defer c.invalidate()
 	if err != nil || ctx.Err() != nil {
-		c.state.Inventory, c.state.Version = c.previous, rand.Text()
+		c.restoreCheckpoint()
 		c.state.Message = "测速未完成，保留当前出口"
 		return
 	}

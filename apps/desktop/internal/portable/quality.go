@@ -21,6 +21,7 @@ type SourceStatus struct {
 }
 
 type ScanPlan struct {
+	Guard    *SweepGuard
 	Priority string
 	Manual   bool
 	Previous map[string]SourceStatus
@@ -101,7 +102,16 @@ func Scan(ctx context.Context, groups []session.SourceNodes, params session.Para
 		}
 	}
 	initial := WithProbeHints(tester, history, params.NetworkID, !plan.Manual)
-	result, err := session.Run(ctx, filter(selected), params, history, initial)
+	var result session.Outcome
+	var err error
+	if plan.Manual && plan.Guard != nil {
+		result, err = guardedSweep(ctx, nodes, selected, params, history, initial, plan.Guard)
+		for _, n := range result.Candidates {
+			selected[n.ID] = true
+		}
+	} else {
+		result, err = session.Run(ctx, filter(selected), params, history, initial)
+	}
 	if err != nil {
 		return session.Outcome{}, ScanReport{}, err
 	}
