@@ -3,10 +3,8 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,9 +19,6 @@ const standbyLifetime = 10 * time.Second
 const leaseEnv = "CLASH_AUTOCLASH_WINTUN_PIPE"
 
 type standbyKey struct{}
-
-var isolatedIndex int
-var isolatedGUID windows.GUID
 
 // Serialize ownership changes between the control pipe, the client's
 // lifetime signal and an in-flight preparation. Never inspect a live lease.
@@ -116,7 +111,7 @@ func (s *tunnelStandby) create(binary string) (*adapterLease, error) {
 		return nil, err
 	}
 	for _, nic := range interfaces {
-		if strings.EqualFold(nic.Name, WindowsTunnelDevice) && nic.Index != isolatedIndex {
+		if strings.EqualFold(nic.Name, WindowsTunnelDevice) {
 			return nil, errors.New("TUN name is in use")
 		}
 	}
@@ -137,17 +132,7 @@ func (s *tunnelStandby) create(binary string) (*adapterLease, error) {
 	v4, v6 := preferredInterfaces()
 	name, _ := windows.UTF16PtrFromString(WindowsTunnelDevice)
 	kind, _ := windows.UTF16PtrFromString("AutoClash")
-	var req *windows.GUID
-	if os.Getenv("AUTOCLASH_VARIANT") == "idle_guid" {
-		if isolatedGUID == (windows.GUID{}) {
-			isolatedGUID, _ = windows.GenerateGUID()
-		}
-		req = &isolatedGUID
-	}
-	h, _, _ := create.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(req)))
-	if h == 0 {
-		fmt.Println("timing idle create_error=1")
-	}
+	h, _, _ := create.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(kind)), 0)
 	if h == 0 {
 		return nil, errors.New("cannot create TUN adapter")
 	}

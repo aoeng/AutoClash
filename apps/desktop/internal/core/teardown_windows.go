@@ -1,10 +1,7 @@
 package core
 
 import (
-	"fmt"
-	"os"
 	"strings"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -96,75 +93,15 @@ func (a *adapterLease) disableBeforeClose() string {
 	defer set.Close()
 	d, instance := a.findDevice(set)
 	if d == nil || a.detached() != "" {
-		fmt.Printf("timing idle skip=true nil=%t reason=%s\n", d == nil, a.detached())
 		return instance
 	}
-	if os.Getenv("AUTOCLASH_VARIANT") == "idle_direct" {
-		return instance
-	}
-	a.diagTable("prior")
 	params := windows.PropChangeParams{
 		ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_PROPERTYCHANGE),
-		StateChange:        windows.DICS_DISABLE,
+		StateChange:        windows.DICS_PROPCHANGE,
 		Scope:              windows.DICS_FLAG_GLOBAL,
 	}
-	if os.Getenv("AUTOCLASH_VARIANT") == "idle_restart" {
-		params.StateChange = windows.DICS_PROPCHANGE
-	}
-	err = set.SetClassInstallParams(d, &params.ClassInstallHeader, uint32(unsafe.Sizeof(params)))
-	if err == nil {
-		err = set.CallClassInstaller(windows.DIF_PROPERTYCHANGE, d)
-	}
-	flags := uint32(0)
-	if o, _ := set.DeviceInstallParams(d); o != nil {
-		flags = uint32(o.Flags)
-	}
-	fmt.Printf("timing idle disable=%t flags=%x\n", err == nil, flags)
-	for i := 0; i < 1; i++ {
-		var state, problem uint32
-		err = windows.CM_Get_DevNode_Status(&state, &problem, d.DevInst, 0)
-		a.diagTable("disabled")
-		reason := a.checkInterface(false)
-		fmt.Printf("timing idle iter=%d status=%x problem=%d ok=%t nic=%s\n", i, state, problem, err == nil, reason)
-		if !strings.Contains(os.Getenv("AUTOCLASH_VARIANT"), "delay") {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
+	if set.SetClassInstallParams(d, &params.ClassInstallHeader, uint32(unsafe.Sizeof(params))) == nil {
+		_ = set.CallClassInstaller(windows.DIF_PROPERTYCHANGE, d)
 	}
 	return instance
-}
-
-func (a *adapterLease) diagTable(phase string) {
-	row := windows.MibIfRow2{InterfaceLuid: a.luid}
-	found := windows.GetIfEntry2Ex(0, &row) == nil
-	if4 := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: a.luid}
-	if6 := windows.MibIpInterfaceRow{Family: windows.AF_INET6, InterfaceLuid: a.luid}
-	err4, err6 := windows.GetIpInterfaceEntry(&if4), windows.GetIpInterfaceEntry(&if6)
-	fmt.Printf("timing idle absent4=%t absent6=%t\n", err4 == windows.ERROR_NOT_FOUND, err6 == windows.ERROR_NOT_FOUND)
-	v4, v6 := err4 == nil, err6 == nil
-	ips4, ips6, routes := 0, 0, 0
-	var addrs *windows.MibUnicastIpAddressTable
-	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &addrs) == nil {
-		for _, x := range unsafe.Slice(&addrs.Table[0], addrs.NumEntries) {
-			if x.InterfaceLuid != a.luid {
-				continue
-			}
-			if x.Address.Family == windows.AF_INET {
-				ips4++
-			} else {
-				ips6++
-			}
-		}
-		windows.FreeMibTable(unsafe.Pointer(addrs))
-	}
-	var fw *windows.MibIpForwardTable2
-	if windows.GetIpForwardTable2(windows.AF_UNSPEC, &fw) == nil {
-		for _, x := range fw.Rows() {
-			if x.InterfaceLuid == a.luid {
-				routes++
-			}
-		}
-		windows.FreeMibTable(unsafe.Pointer(fw))
-	}
-	fmt.Printf("timing idle phase=%s found=%t flags=%x admin=%d media=%d v4=%t v6=%t ips4=%d ips6=%d routes=%d\n", phase, found, row.InterfaceAndOperStatusFlags, row.AdminStatus, row.MediaConnectState, v4, v6, ips4, ips6, routes)
 }

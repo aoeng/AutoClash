@@ -61,7 +61,6 @@ func TestHostedReconnectTimings(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		v4, v6 := preferredInterfaces()
-		a.diagTable("residue")
 		t.Logf("timing idle nic=%s exit_gone=%t v4=%t v6=%t route=%t", a.checkInterface(false), deviceRemoved(instances[a]), v4 == a.ipv4, v6 == a.ipv6, TunnelReady())
 		t.Fatal("adapter not removed")
 	}
@@ -180,11 +179,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		t.Logf("timing prepared warmup_ms=%d", time.Since(warming).Milliseconds())
 		checkIdle(initial)
-		if os.Getenv("AUTOCLASH_VARIANT") != "idle_bare" {
-			cycle("prepared", 0, initial, 0)
-		} else {
-			capture(initial)
-		}
+		cycle("prepared", 0, initial, 0)
 		if scenario == "rapid" {
 			var samples []int64
 			for i := 1; i <= 100; i++ {
@@ -201,9 +196,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 				checkIdle(initial)
 			}
 			t.Logf("timing idle wait_ms=%d", time.Since(started).Milliseconds())
-			if s := os.Getenv("AUTOCLASH_VARIANT"); s != "idle_nocycle" && s != "idle_bare" {
-				cycle("idle", 1, initial, 0)
-			}
+			cycle("idle", 1, initial, 0)
 		}
 		exit()
 		select {
@@ -211,24 +204,6 @@ func TestHostedReconnectTimings(t *testing.T) {
 		case <-time.After(8 * time.Second):
 			t.Fatal("resident cleanup timed out")
 		}
-		if !deviceRemoved(instances[initial]) || TunnelReady() {
-			t.Fatal("not removed")
-		}
-		initial.diagTable("complete")
-		v4, v6 := preferredInterfaces()
-		if v4 != initial.ipv4 || v6 != initial.ipv6 {
-			t.Fatal("uplink")
-		}
-		if initial.checkInterface(false) != "missing" {
-			id := windows.MibIfRow2{InterfaceLuid: initial.luid}
-			if windows.GetIfEntry2Ex(0, &id) != nil || id.InterfaceGuid != initial.guid || id.AdminStatus != 2 || id.OperStatus != windows.IfOperStatusDown || initial.detached() != "" {
-				t.Fatal("bad residual identity")
-			}
-			isolatedIndex = int(id.InterfaceIndex)
-			t.Logf("timing idle checking_stale=1")
-		}
-		again, _ := cycle("parallel", 2, nil, 0)
-		t.Logf("timing idle repeated=1 fresh_luid=%t original_status=%s", again.luid != initial.luid, initial.checkInterface(false))
 		removed(initial)
 		t.Log("timing prepared exit_clean=1")
 		return

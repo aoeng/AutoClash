@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [idle_direct,idle_retry,idle_guid,idle_restart]
+        scenario: [idle5,idle10,idle30]
     runs-on: windows-latest
     timeout-minutes: ${{ startsWith(matrix.scenario, 'idle') && 50 || 20 }}
     steps:
@@ -39,7 +39,7 @@ jobs:
         working-directory: apps/desktop
         env:
           AUTOCLASH_RUNNER: ${{ runner.environment }}
-          AUTOCLASH_TIMING_CASE: ${{ startsWith(matrix.scenario, 'idle10') && 'idle10' || 'idle5' }}
+          AUTOCLASH_TIMING_CASE: '${{ matrix.scenario }}'
           AUTOCLASH_VARIANT: '${{ matrix.scenario }}'
           AUTOCLASH_TIMING_ENGINE: ${{ github.workspace }}/artifacts/windows/runtime/mihomo.exe
         run: |
