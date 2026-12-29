@@ -36,12 +36,25 @@ func TestHostedReconnectTimings(t *testing.T) {
 	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, "198.18.0.2:53")
 	}}
+	present := func(a *adapterLease) bool {
+		t.Helper()
+		set, err := presentNetworkDevices()
+		if err != nil {
+			t.Fatal("cannot query PnP")
+		}
+		defer set.Close()
+		d, err := a.findDevice(set)
+		if err != nil {
+			t.Fatal("cannot identify PnP device")
+		}
+		return d != nil
+	}
 	removed := func(a *adapterLease) {
 		t.Helper()
 		until := time.Now().Add(4 * time.Second)
 		for time.Now().Before(until) {
 			v4, v6 := preferredInterfaces()
-			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() {
+			if a.checkInterface(false) == "missing" && v4 == a.ipv4 && v6 == a.ipv6 && !TunnelReady() && !present(a) {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -160,6 +173,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		t.Logf("timing prepared warmup_ms=%d", time.Since(warming).Milliseconds())
 		checkIdle(initial)
+		if !present(initial) {
+			t.Fatal("missing original PnP device")
+		}
 		cycle("prepared", 0, initial, 0)
 		if scenario == "rapid" {
 			var samples []int64
