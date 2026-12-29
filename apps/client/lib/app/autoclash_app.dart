@@ -288,7 +288,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
 
   static const _tray = MethodChannel('autoclash/tray');
   final _shell = GlobalKey<ClientShellState>();
-  (String, String, bool)? _last;
+  (String, String, bool, bool)? _last;
   bool _hidden = false;
   bool _light = false;
   bool _exiting = false;
@@ -371,8 +371,9 @@ class _AutoClashAppState extends State<AutoClashApp> {
         'AutoClash · $label${latency == null ? '' : ' · $latency ms'}${_light ? ' · 轻量' : ''}';
     final measure =
         windows.canInitialize && _subscriptions.sources.any((s) => s.enabled);
-    if (_last == (title, action, measure)) return;
-    _last = (title, action, measure);
+    final standby = windows.keepTunStandby;
+    if (_last == (title, action, measure, standby)) return;
+    _last = (title, action, measure, standby);
     unawaited(
       _tray
           .invokeMethod<void>('sync', [
@@ -380,6 +381,7 @@ class _AutoClashAppState extends State<AutoClashApp> {
             action,
             measure,
             windows.silentStart,
+            standby,
           ])
           .catchError((Object _) {
             _last = null;

@@ -2,24 +2,52 @@
 package tun
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"strconv"
+	"sync"
 
 	"github.com/metacubex/sing-tun/internal/winipcfg"
 	"github.com/metacubex/sing-tun/internal/wintun"
 	"golang.org/x/sys/windows"
 )
 
-const leaseKey = "CLASH_AUTOCLASH_WINTUN_LUID"
+const leaseKey = "CLASH_AUTOCLASH_WINTUN_PIPE"
+
+// One inherited, read-only pipe per engine process. Reloads must use the
+// same verified LUID without rereading or reopening a recycled handle.
+var lease struct {
+	once sync.Once
+	id   uint64
+}
+
+func readLease(value string) uint64 {
+	lease.once.Do(func() {
+		fd, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || fd == 0 {
+			return
+		}
+		reader := os.NewFile(uintptr(fd), "wintun-lease")
+		if reader == nil {
+			return
+		}
+		defer reader.Close()
+		var id uint64
+		if binary.Read(reader, binary.LittleEndian, &id) == nil {
+			lease.id = id
+		}
+	})
+	return lease.id
+}
 
 func autoClashAdapter(name string) (*wintun.Adapter, error) {
 	value, managed := os.LookupEnv(leaseKey)
 	if !managed {
 		return wintun.CreateAdapter(name, TunnelType, generateGUIDByDeviceName(name))
 	}
-	id, err := strconv.ParseUint(value, 10, 64)
-	if err == nil && id != 0 && name == "AutoClash TUN" {
+	id := readLease(value)
+	if id != 0 && name == "AutoClash TUN" {
 		a, err := wintun.OpenAdapter(name)
 		if err == nil {
 			if a.LUID() == id {

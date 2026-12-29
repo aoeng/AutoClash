@@ -951,6 +951,10 @@ func prepare(ctx context.Context, request command, binary, directory string,
 	if err != nil {
 		return fail("存在无效的代理域名，请在设置中修正")
 	}
+	if tun && request.QuickStart {
+		finish := core.PrepareTunnel(ctx, binary)
+		defer finish()
+	}
 	var stableNetwork string
 	if request.Recovering && tun {
 		stableNetwork = waitForStableUplink(ctx, primaryUplink, 100*time.Millisecond, 750*time.Millisecond, 6*time.Second)

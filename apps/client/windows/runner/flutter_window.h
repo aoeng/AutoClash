@@ -12,6 +12,7 @@
 #include "session_host.h"
 
 class TrayMenu;
+class TunStandby;
 
 inline const UINT kRestoreAutoClash =
     RegisterWindowMessageW(L"AutoClash.Client.Restore");
@@ -35,6 +36,8 @@ class FlutterWindow : public Win32Window {
   void Wake(const char* intent, bool show);
   void OnFrames();
   void StopSession();
+  // The native tray window outlives both the Flutter view and VPN sessions.
+  std::unique_ptr<TunStandby> standby_;
   std::shared_ptr<SessionHost> session_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> transport_;
   bool attached_ = false;

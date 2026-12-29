@@ -7,6 +7,7 @@
 #include <vector>
 #include "resource.h"
 #include "tray_menu.h"
+#include "tun_standby.h"
 #include "login_startup.h"
 
 namespace {
@@ -166,7 +167,7 @@ bool FlutterWindow::StartView() {
       }
     } else if (method == "sync") {
       const auto* values = std::get_if<flutter::EncodableList>(call.arguments());
-      if (!values || values->size() != 4) {
+      if (!values || values->size() != 5) {
         result->Error("invalid");
         return;
       }
@@ -174,6 +175,11 @@ bool FlutterWindow::StartView() {
       action_ = Wide(std::get<std::string>((*values)[1]));
       can_measure_ = std::get<bool>((*values)[2]);
       if (!ready_) silent_start_ = std::get<bool>((*values)[3]);
+      if (std::get<bool>((*values)[4])) {
+        if (!standby_) standby_ = std::make_unique<TunStandby>();
+      } else {
+        standby_.reset();
+      }
       ready_ = true;
       UpdateTray(!icon_present_);
     } else if (method == "hide") {
@@ -331,6 +337,7 @@ void FlutterWindow::ShowTrayMenu() {
 }
 
 void FlutterWindow::OnDestroy() {
+  standby_.reset();
   StopSession();
   transport_.reset();
   tray_.reset();

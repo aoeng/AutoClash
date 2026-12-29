@@ -764,6 +764,27 @@ void main() {
     finish();
   });
 
+  testWidgets('TUN 预热跟随模式，轻量托盘保留，服务升级期间暂停', (tester) async {
+    setup(useTun: false, silentStart: true);
+    final signals = <bool>[];
+    controller.onTrayStatus = () => signals.add(controller.keepTunStandby);
+    controller.startOnLaunch();
+    expect(controller.keepTunStandby, isFalse);
+    controller.setUseTun(true);
+    expect(signals.last, isTrue);
+    controller.setVisibility(hidden: true, light: true);
+    expect(controller.keepTunStandby, isTrue);
+    await controller.checkService();
+    signals.clear();
+    expect(await controller.installService(), isTrue);
+    expect(signals, containsAllInOrder([false, true]));
+    controller.setUseTun(false);
+    expect(signals.last, isFalse);
+    expect(controller.snapshot.phase, VpnPhase.stopped);
+    expect(host.links, isEmpty);
+    finish();
+  });
+
   testWidgets('拒绝旧握手，无数据发送，升级后重新检查', (tester) async {
     setup();
     controller.toggle();

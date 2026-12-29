@@ -16,18 +16,23 @@ import (
 )
 
 const standbyLifetime = 10 * time.Second
-const leaseEnv = "CLASH_AUTOCLASH_WINTUN_LUID"
+const leaseEnv = "CLASH_AUTOCLASH_WINTUN_PIPE"
 
 type standbyKey struct{}
 
-// The service serializes connections. Only the expiration callback can
-// compete for the single empty adapter, never for a running session.
+// Serialize ownership changes between the control pipe, the client's
+// lifetime signal and an in-flight preparation. Never inspect a live lease.
 type tunnelStandby struct {
-	mu      sync.Mutex
-	driver  *windows.LazyDLL
-	network func() (string, uint64)
-	idle    *adapterLease
-	timer   *time.Timer
+	mu          sync.Mutex
+	driver      *windows.LazyDLL
+	network     func() (string, uint64)
+	idle        *adapterLease
+	timer       *time.Timer
+	nextAttempt time.Time
+	active      *adapterLease
+	resident    bool
+	wasResident bool
+	closed      bool
 }
 
 type adapterLease struct {
@@ -45,12 +50,13 @@ type adapterLease struct {
 }
 
 // WithTunnelStandby is for the installed service with a trusted engine
-// directory. No DLL is loaded until an actual TUN launch is requested.
+// directory. Service startup alone never creates a virtual adapter.
 func WithTunnelStandby(ctx context.Context, network func() (string, uint64)) (context.Context, func()) {
 	s := &tunnelStandby{network: network}
 	return context.WithValue(ctx, standbyKey{}, s), func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.closed = true
 		s.drop()
 	}
 }
@@ -59,25 +65,45 @@ func (s *tunnelStandby) drop() bool {
 	if s.idle == nil {
 		return true
 	}
-	s.timer.Stop()
+	a := s.takeIdle()
+	return a.remove()
+}
+
+func (s *tunnelStandby) stopExpiry() {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+func (s *tunnelStandby) takeIdle() *adapterLease {
+	s.stopExpiry()
 	a := s.idle
 	s.idle = nil
-	return a.destroy()
+	return a
 }
 
 func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed || s.active != nil {
+		return nil, errors.New("TUN lease unavailable")
+	}
 	if a := s.idle; a != nil {
-		if time.Now().Before(a.expires) && a.clean() == "" {
-			s.timer.Stop()
-			s.idle = nil
-			return a, nil
+		if (a.expires.IsZero() || time.Now().Before(a.expires)) && a.clean() == "" {
+			s.active = s.takeIdle()
+			return s.active, nil
 		}
 		if !s.drop() {
 			return nil, errAdapterStillPresent
 		}
 	}
+	a, err := s.create(binary)
+	s.active = a
+	return a, err
+}
+
+func (s *tunnelStandby) create(binary string) (*adapterLease, error) {
 	// Never open, change or destroy a device that we didn't create.
 	interfaces, err := net.Interfaces()
 	if err != nil {
@@ -112,7 +138,7 @@ func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
 	a := &adapterLease{owner: s, handle: h, closeAdapter: closeAdapter, network: network, generation: generation, ipv4: v4, ipv6: v6}
 	getID.Call(h, uintptr(unsafe.Pointer(&a.luid)))
 	if a.luid == 0 {
-		a.destroy()
+		a.remove()
 		return nil, errors.New("invalid Wintun identity")
 	}
 	// Windows supplies link-local IPv6 and may report site-local DNS
@@ -125,7 +151,22 @@ func (s *tunnelStandby) acquire(binary string) (*adapterLease, error) {
 var errAdapterStillPresent = errors.New("TUN adapter removal not confirmed")
 
 func (a *adapterLease) destroy() bool {
-	if a == nil || a.handle == 0 {
+	if a == nil {
+		return true
+	}
+	s := a.owner
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active != a {
+		return false
+	}
+	s.active = nil
+	return a.remove()
+}
+
+// remove runs only while the service holds the ownership lock.
+func (a *adapterLease) remove() bool {
+	if a.handle == 0 {
 		return true
 	}
 	a.closeAdapter.Call(a.handle)
@@ -149,6 +190,9 @@ func (a *adapterLease) park() bool {
 	s := a.owner
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed || s.active != a || s.wasResident && !s.resident {
+		return false
+	}
 	// IP Helper tables and link status can settle just after EndSession.
 	// Do not acknowledge a stop or lend the adapter while either is dirty.
 	until := time.Now().Add(250 * time.Millisecond)
@@ -162,10 +206,16 @@ func (a *adapterLease) park() bool {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	s.drop()
+	s.active = nil
+	s.idle = a
+	s.nextAttempt = time.Time{}
+	if s.resident {
+		a.expires = time.Time{}
+		return true
+	}
+	// Non-resident helpers retain only the original short grace period.
 	expires := time.Now().Add(standbyLifetime)
 	a.expires = expires
-	s.idle = a
 	s.timer = time.AfterFunc(standbyLifetime, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()

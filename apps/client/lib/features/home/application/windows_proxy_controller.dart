@@ -387,6 +387,8 @@ class WindowsProxyController extends ChangeNotifier implements VpnController {
   VpnSnapshot get snapshot => _snapshot;
 
   bool get useTun => _useTun;
+  bool get keepTunStandby =>
+      _useTun && _service.health != ServiceHealth.installing;
   bool get stopping => _stopping;
   bool get recovering =>
       _desired &&
