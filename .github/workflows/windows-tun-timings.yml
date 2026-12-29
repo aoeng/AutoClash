@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [idle_nocycle,idle_settle,idle_plain,idle_bare]
+        scenario: [idle_direct,idle_retry,idle_guid,idle_restart]
     runs-on: windows-latest
     timeout-minutes: ${{ startsWith(matrix.scenario, 'idle') && 50 || 20 }}
     steps:

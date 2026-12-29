@@ -99,14 +99,17 @@ func (a *adapterLease) disableBeforeClose() string {
 		fmt.Printf("timing idle skip=true nil=%t reason=%s\n", d == nil, a.detached())
 		return instance
 	}
-	if os.Getenv("AUTOCLASH_VARIANT") == "idle_settle" {
-		time.Sleep(2500 * time.Millisecond)
+	if os.Getenv("AUTOCLASH_VARIANT") == "idle_direct" {
+		return instance
 	}
 	a.diagTable("prior")
 	params := windows.PropChangeParams{
 		ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_PROPERTYCHANGE),
 		StateChange:        windows.DICS_DISABLE,
 		Scope:              windows.DICS_FLAG_GLOBAL,
+	}
+	if os.Getenv("AUTOCLASH_VARIANT") == "idle_restart" {
+		params.StateChange = windows.DICS_PROPCHANGE
 	}
 	err = set.SetClassInstallParams(d, &params.ClassInstallHeader, uint32(unsafe.Sizeof(params)))
 	if err == nil {
@@ -136,7 +139,9 @@ func (a *adapterLease) diagTable(phase string) {
 	found := windows.GetIfEntry2Ex(0, &row) == nil
 	if4 := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: a.luid}
 	if6 := windows.MibIpInterfaceRow{Family: windows.AF_INET6, InterfaceLuid: a.luid}
-	v4, v6 := windows.GetIpInterfaceEntry(&if4) == nil, windows.GetIpInterfaceEntry(&if6) == nil
+	err4, err6 := windows.GetIpInterfaceEntry(&if4), windows.GetIpInterfaceEntry(&if6)
+	fmt.Printf("timing idle absent4=%t absent6=%t\n", err4 == windows.ERROR_NOT_FOUND, err6 == windows.ERROR_NOT_FOUND)
+	v4, v6 := err4 == nil, err6 == nil
 	ips4, ips6, routes := 0, 0, 0
 	var addrs *windows.MibUnicastIpAddressTable
 	if windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &addrs) == nil {
