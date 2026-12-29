@@ -153,7 +153,7 @@ func TestHostedReconnectTimings(t *testing.T) {
 		}
 		timingSummary(t, scenario, samples)
 		return
-	case "rapid", "idle1", "idle10", "idle30":
+	case "rapid", "idle1", "idle5", "idle10", "idle30":
 		clientCtx, exit := context.WithCancel(serviceCtx)
 		done := make(chan struct{})
 		warming := time.Now()
@@ -203,6 +203,13 @@ func TestHostedReconnectTimings(t *testing.T) {
 			t.Fatal("resident cleanup timed out")
 		}
 		removed(initial)
+		if scenario != "rapid" {
+			// Recreate by name after full owner loss. Both cycles must pass
+			// routing, DNS, restoration and exact device removal.
+			cycle("parallel", 2, nil, 0)
+			removed(initial)
+			t.Log("timing idle reopened=1")
+		}
 		t.Log("timing prepared exit_clean=1")
 		return
 	}

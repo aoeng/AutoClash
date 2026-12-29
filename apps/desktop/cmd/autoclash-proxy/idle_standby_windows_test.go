@@ -180,8 +180,8 @@ func (id idleDevice) cycle(t *testing.T, label string) {
 	fmt.Printf("metric %s_stop_ms %d\n", label, time.Since(start).Milliseconds())
 }
 
-func TestHostedIdleStandby(t *testing.T) {
-	duration := idleCloudDuration(t)
+func awaitPrewarm(t *testing.T) (idleDevice, string) {
+	t.Helper()
 	deadline := time.Now().Add(45 * time.Second)
 	for readIdleDevice(t, false).luid == 0 && time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)
@@ -191,6 +191,12 @@ func TestHostedIdleStandby(t *testing.T) {
 		t.Fatal("client did not prewarm Wintun")
 	}
 	id.check(t, network)
+	return id, network
+}
+
+func TestHostedIdleStandby(t *testing.T) {
+	duration := idleCloudDuration(t)
+	id, network := awaitPrewarm(t)
 	id.cycle(t, "prewarmed")
 	start := time.Now()
 	previous := start
@@ -245,6 +251,15 @@ func hostedWintunPresent(t *testing.T) bool {
 			return true
 		}
 	}
+}
+
+// Verify the installed UI can prewarm and connect again after the original
+// owner and the device it held have both disappeared.
+func TestHostedIdleReopen(t *testing.T) {
+	idleCloudDuration(t)
+	id, network := awaitPrewarm(t)
+	id.cycle(t, "reopened")
+	id.check(t, network)
 }
 
 // Called both before starting the UI and after terminating it, while the

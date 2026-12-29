@@ -79,10 +79,11 @@ func deviceRemoved(instance string) bool {
 }
 
 // Closing a long-lived adapter directly can leave a stale IP Helper entry
-// even when PnP has already removed the device. Disable it while we still
-// own the creating handle, only on final teardown, never on parking.
+// even when PnP has already removed the device. Refresh the detached virtual
+// device while we still hold its creating handle. A plain disable can
+// leave the same inactive row behind. Never restart a parked or live tunnel.
 // If any check fails, fall back to WintunCloseAdapter alone.
-func (a *adapterLease) disableBeforeClose() string {
+func (a *adapterLease) refreshBeforeClose() string {
 	if !a.reusable || a.guid == (windows.GUID{}) {
 		return ""
 	}
@@ -97,7 +98,7 @@ func (a *adapterLease) disableBeforeClose() string {
 	}
 	params := windows.PropChangeParams{
 		ClassInstallHeader: *windows.MakeClassInstallHeader(windows.DIF_PROPERTYCHANGE),
-		StateChange:        windows.DICS_DISABLE,
+		StateChange:        windows.DICS_PROPCHANGE,
 		Scope:              windows.DICS_FLAG_GLOBAL,
 	}
 	if set.SetClassInstallParams(d, &params.ClassInstallHeader, uint32(unsafe.Sizeof(params))) == nil {

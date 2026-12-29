@@ -170,7 +170,7 @@ func (a *adapterLease) remove() bool {
 	if a.handle == 0 {
 		return true
 	}
-	instance := a.disableBeforeClose()
+	instance := a.refreshBeforeClose()
 	a.closeAdapter.Call(a.handle)
 	a.handle = 0
 	// Closing the creating handle has no return value. Windows may finish

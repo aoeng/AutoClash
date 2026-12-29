@@ -112,6 +112,14 @@ try {
     if (!$app.WaitForExit(10000)) { throw 'Client still running' }
     Invoke-IdleCheck 'TestHostedIdleReleased'
     if ($service.HasExited -or (Get-Process mihomo -ErrorAction SilentlyContinue) -or
+        (Get-ProxyState) -ne $before) { throw 'Unexpected owner exit state' }
+    $app = Start-Process -FilePath "$install/autoclash.exe" -WorkingDirectory $install -WindowStyle Hidden -PassThru
+    Invoke-IdleCheck 'TestHostedIdleReopen'
+    if ($app.HasExited) { throw 'Restarted UI exited early' }
+    $app.Kill()
+    if (!$app.WaitForExit(10000)) { throw 'Restarted client still running' }
+    Invoke-IdleCheck 'TestHostedIdleReleased'
+    if ($service.HasExited -or (Get-Process mihomo -ErrorAction SilentlyContinue) -or
         (Get-ProxyState) -ne $before) { throw 'Unexpected final network or process state' }
     $metrics.owner_exit_cleanup = 1
     $data = Import-Csv "$report/windows.csv"
