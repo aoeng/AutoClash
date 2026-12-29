@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        first_reconnect: [control_dns, lease_dns, pin_dns, hold_dns]
+        first_reconnect: [fast_dns, nofake_dns, resolver_dns, noquery]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:

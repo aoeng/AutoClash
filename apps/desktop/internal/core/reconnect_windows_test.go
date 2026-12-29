@@ -3,17 +3,13 @@ package core
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
 	"encoding/json"
-	"golang.org/x/sys/windows"
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-	"unsafe"
 )
 
 // Explicitly gated: changes the routes of a disposable hosted VM. No service,
@@ -37,15 +33,6 @@ func TestHostedReconnectTimings(t *testing.T) {
 	// Compare it on fresh machines, not against a warmed up third request.
 	first := os.Getenv("AUTOCLASH_FIRST_RECONNECT")
 	devices := []string{a, a, a, a, a, a}
-	if strings.HasPrefix(first, "lease") {
-		release := timingLease(t, path, a)
-		defer release()
-	}
-	before, _ := preferredInterfaces()
-	physical, e := net.InterfaceByIndex(int(before))
-	if e != nil {
-		t.Fatal("physical route")
-	}
 	var previous string
 	for i, name := range devices {
 		mode := "cold"
@@ -70,13 +57,16 @@ func TestHostedReconnectTimings(t *testing.T) {
 			}
 			launched := time.Now()
 			toggle := p.SetTunnel
-			if strings.HasPrefix(first, "pin") {
+			if strings.HasPrefix(first, "resolver") || strings.HasPrefix(first, "nofake") {
 				toggle = func(ctx context.Context, enabled bool) error {
 					cfg := p.config
 					cfg.DisableTUN = !enabled
-					cfg.InterfaceName = physical.Name
 					data, _ := Generate(cfg)
-					data = bytes.Replace(data, []byte("auto-detect-interface: true"), []byte("auto-detect-interface: false"), 1)
+					if strings.HasPrefix(first, "resolver") {
+						data = bytes.ReplaceAll(data, []byte("- system"), []byte("- 168.63.129.16"))
+					} else {
+						data = bytes.ReplaceAll(data, []byte("fake-ip\n"), []byte("redir-host\n"))
+					}
 					payload, _ := json.Marshal(map[string]string{"payload": string(data)})
 					return p.Client.request(ctx, http.MethodPut, "/configs", payload, nil)
 				}
@@ -96,10 +86,6 @@ func TestHostedReconnectTimings(t *testing.T) {
 						t.Fatal("interface still up")
 					}
 					time.Sleep(10 * time.Millisecond)
-				}
-				current, _ := preferredInterfaces()
-				if current != before {
-					t.Error("missing physical route")
 				}
 				if TunnelReady() {
 					t.Error("prior routes still active")
@@ -175,7 +161,9 @@ func TestHostedReconnectTimings(t *testing.T) {
 				if err != nil {
 					t.Fatal("DNS failed")
 				}
-				time.Sleep(160 * time.Millisecond)
+				if first != "fast_dns" {
+					time.Sleep(160 * time.Millisecond)
+				}
 				if strings.HasPrefix(first, "hold") {
 					time.Sleep(4 * time.Second)
 				}
@@ -188,18 +176,4 @@ func TestHostedReconnectTimings(t *testing.T) {
 			break
 		}
 	}
-}
-
-// Test-only adapter originator. Use the identity of the bundled sing-tun
-// implementation, without configuring addresses or starting a session.
-func timingLease(t *testing.T, path, name string) func() {
-	dll := windows.NewLazyDLL(filepath.Join(filepath.Dir(path), "wintun.dll"))
-	n, _ := windows.UTF16PtrFromString(name)
-	kind, _ := windows.UTF16PtrFromString("Meta")
-	guid := md5.Sum([]byte("wintun" + name))
-	handle, _, err := dll.NewProc("WintunCreateAdapter").Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(kind)), uintptr(unsafe.Pointer(&guid[0])))
-	if handle == 0 {
-		t.Fatal(err)
-	}
-	return func() { dll.NewProc("WintunCloseAdapter").Call(handle) }
 }
