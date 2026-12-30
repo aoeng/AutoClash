@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.4%2B12"><img src="docs/design/routing.svg" alt="AutoClash · 默认直连，按规则分配普通代理、游戏和视频下载流量" width="100%"></a>
+  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.5%2B13"><img src="docs/design/routing.svg" alt="AutoClash · 默认直连，按规则分配普通代理、游戏和视频下载流量" width="100%"></a>
 </p>
 
 <p align="center">
@@ -8,35 +8,37 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.4%2B12"><img alt="下载 0.4.4 Beta 1" src="https://img.shields.io/badge/Beta_1-0.4.4_%2B_12-155fe8?style=flat-square"></a>
+  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.5%2B13"><img alt="下载 0.4.5 Beta 2" src="https://img.shields.io/badge/Beta_2-0.4.5_%2B_13-155fe8?style=flat-square"></a>
   <a href="https://github.com/aoeng/AutoClash/actions/workflows/packages.yml"><img alt="主分支构建" src="https://img.shields.io/github/actions/workflow/status/aoeng/AutoClash/packages.yml?branch=main&amp;label=build&amp;style=flat-square"></a>
   <a href="https://github.com/aoeng/AutoClash/releases"><img alt="GitHub Releases 总下载量" src="https://img.shields.io/github/downloads/aoeng/AutoClash/total?color=555555&amp;style=flat-square"></a>
   <a href="https://github.com/MetaCubeX/mihomo/tree/v1.19.34"><img alt="Mihomo v1.19.34" src="https://img.shields.io/badge/Mihomo-v1.19.34-222222?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.4%2B12">下载 Beta 1</a></strong>　·　<a href="#start">首次连接</a>　·　<a href="#features">功能亮点</a>　·　<a href="https://github.com/aoeng/AutoClash/issues">问题反馈</a>　·　<a href="DISCLAIMER.md">免责声明</a>　·　<a href="README.en.md">English</a>
+  <strong><a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.5%2B13">下载 Beta 2</a></strong>　·　<a href="#start">首次连接</a>　·　<a href="#features">功能亮点</a>　·　<a href="https://github.com/aoeng/AutoClash/issues">问题反馈</a>　·　<a href="DISCLAIMER.md">免责声明</a>　·　<a href="README.en.md">English</a>
 </p>
 
 ## 选择你的设备
 
-**AutoClash 0.4.4+12** · 点击下表直接下载。Android 只需一个 APK，大多数新手机选第一款。
+**AutoClash 0.4.5+13** · 点击下表直接下载。Android 只需一个 APK，大多数新手机选第一款。
+
+**Windows 升级提示**　安装 Beta 2 后，请在「设置 → Windows TUN 服务」升级至 2.13。保留托盘进程可以加快下次连接。
 
 | 平台 | 下载 | 选择与安装 |
 | :--- | :--- | :--- |
-| **Windows 11** | [↓ x64 安装包](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-windows-x64.exe) | 系统代理或 TUN，含托盘菜单。[服务安装与升级](docs/15-windows-release.md) |
-| **macOS 13+** | [↓ 通用 ZIP](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-macos-universal.zip) | Apple 芯片和 Intel 共用一个包。[双模式设置](docs/17-macos-desktop.md) |
-| **Linux** | [↓ x64 压缩包](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-linux-x64.tar.gz) | 需要 systemd、GTK 3 和 TUN。[安装命令](docs/09-linux.md#安装预览包) |
-| **Android 7.0+** | [↓ ARM64](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-android-arm64-v8a.apk) · [ARM 32 位](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-android-armeabi-v7a.apk) · [x86_64](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-android-x86_64.apk) | 三个包均已签名。[查看架构说明](docs/10-android.md#安装预览包) |
+| **Windows 11** | [↓ x64 安装包](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-windows-x64.exe) | 系统代理或 TUN，含托盘菜单。[服务安装与升级](docs/15-windows-release.md) |
+| **macOS 13+** | [↓ 通用 ZIP](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-macos-universal.zip) | Apple 芯片和 Intel 共用一个包。[双模式设置](docs/17-macos-desktop.md) |
+| **Linux** | [↓ x64 压缩包](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-linux-x64.tar.gz) | 需要 systemd、GTK 3 和 TUN。[安装命令](docs/09-linux.md#安装预览包) |
+| **Android 7.0+** | [↓ ARM64](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-android-arm64-v8a.apk) · [ARM 32 位](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-android-armeabi-v7a.apk) · [x86_64](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-android-x86_64.apk) | 三个包均已签名。[查看架构说明](docs/10-android.md#安装预览包) |
 
-[发布说明](https://github.com/aoeng/AutoClash/releases/tag/v0.4.4%2B12) · [SHA-256 校验总表](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/SHA256SUMS.txt) · [历史版本](https://github.com/aoeng/AutoClash/releases)
+[发布说明](https://github.com/aoeng/AutoClash/releases/tag/v0.4.5%2B13) · [SHA-256 校验总表](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/SHA256SUMS.txt) · [历史版本](https://github.com/aoeng/AutoClash/releases)
 
 本次为公开测试版。Windows 安装包尚无发布者签名，macOS 使用临时签名、未经 Apple 公证，首次打开可能出现系统提示。请核对来源和校验值，保留系统安全保护。
 
 <details>
 <summary>iOS 开发者下载 · 无法直接安装到 iPhone</summary>
 
-[iOS arm64 未签名开发包](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-ios-arm64-unsigned.zip) 包含应用和 Packet Tunnel 扩展，仅供开发验证。使用前需要配置 Apple 开发团队、网络扩展权限和签名。详见 [Apple 平台接入](docs/11-apple.md)。
+[iOS arm64 未签名开发包](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-ios-arm64-unsigned.zip) 包含应用和 Packet Tunnel 扩展，仅供开发验证。使用前需要配置 Apple 开发团队、网络扩展权限和签名。详见 [Apple 平台接入](docs/11-apple.md)。
 
 </details>
 

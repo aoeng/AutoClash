@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.4%2B12"><img src="docs/design/routing.svg" width="100%" alt="AutoClash routes traffic directly or through a proxy, game or media group"></a>
+  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.5%2B13"><img src="docs/design/routing.svg" width="100%" alt="AutoClash routes traffic directly or through a proxy, game or media group"></a>
 </p>
 
 <p align="center">
@@ -8,21 +8,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.4%2B12">Download Beta 1</a> · <a href="README.md">简体中文</a> · <a href="https://github.com/aoeng/AutoClash/issues">Report an issue</a>
+  <a href="https://github.com/aoeng/AutoClash/releases/tag/v0.4.5%2B13">Download Beta 2</a> · <a href="README.md">简体中文</a> · <a href="https://github.com/aoeng/AutoClash/issues">Report an issue</a>
 </p>
 
-## Try AutoClash 0.4.4+12
+## Try AutoClash 0.4.5+13
+
+**Upgrading on Windows?** After installing Beta 2, update the Windows TUN service to 2.13 in Settings. Keep AutoClash in the tray for faster reconnection.
 
 | Device | Download | Before you install |
 | --- | --- | --- |
-| Windows 11 x64 | [Installer](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-windows-x64.exe) | The installer has no publisher signature. TUN requires the Windows service. |
-| macOS 13+ | [Universal ZIP](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-macos-universal.zip) | Intel and Apple silicon. Ad hoc signed, without Apple notarization. Both modes need administrator approval. |
-| Linux x64 | [Archive](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-linux-x64.tar.gz) | Requires systemd, GTK 3 and TUN. Follow the [installation steps](docs/09-linux.md#安装预览包). |
-| Android 7.0+ | [ARM64](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-android-arm64-v8a.apk) · [ARM 32-bit](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-android-armeabi-v7a.apk) · [x86_64](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-android-x86_64.apk) | Install one signed APK. Most recent phones use ARM64. |
+| Windows 11 x64 | [Installer](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-windows-x64.exe) | The installer has no publisher signature. TUN requires the Windows service. |
+| macOS 13+ | [Universal ZIP](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-macos-universal.zip) | Intel and Apple silicon. Ad hoc signed, without Apple notarization. Both modes need administrator approval. |
+| Linux x64 | [Archive](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-linux-x64.tar.gz) | Requires systemd, GTK 3 and TUN. Follow the [installation steps](docs/09-linux.md#安装预览包). |
+| Android 7.0+ | [ARM64](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-android-arm64-v8a.apk) · [ARM 32-bit](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-android-armeabi-v7a.apk) · [x86_64](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-android-x86_64.apk) | Install one signed APK. Most recent phones use ARM64. |
 
-Check the [release notes](https://github.com/aoeng/AutoClash/releases/tag/v0.4.4%2B12) and [SHA-256 checksums](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/SHA256SUMS.txt) before installing. Beta builds are separate from stable updates.
+Check the [release notes](https://github.com/aoeng/AutoClash/releases/tag/v0.4.5%2B13) and [SHA-256 checksums](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/SHA256SUMS.txt) before installing. Beta builds are separate from stable updates.
 
-**iOS developers** can download the [unsigned arm64 archive](https://github.com/aoeng/AutoClash/releases/download/v0.4.4%2B12/AutoClash-0.4.4-12-ios-arm64-unsigned.zip). It requires Apple signing and Network Extension entitlements and cannot be installed directly on an iPhone.
+**iOS developers** can download the [unsigned arm64 archive](https://github.com/aoeng/AutoClash/releases/download/v0.4.5%2B13/AutoClash-0.4.5-13-ios-arm64-unsigned.zip). It requires Apple signing and Network Extension entitlements and cannot be installed directly on an iPhone.
 
 ## Connect while checks continue
 
