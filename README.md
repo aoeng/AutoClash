@@ -12,6 +12,7 @@
   <a href="https://github.com/aoeng/AutoClash/actions/workflows/packages.yml"><img alt="主分支构建" src="https://img.shields.io/github/actions/workflow/status/aoeng/AutoClash/packages.yml?branch=main&amp;label=build&amp;style=flat-square"></a>
   <a href="https://github.com/aoeng/AutoClash/releases"><img alt="GitHub Releases 总下载量" src="https://img.shields.io/github/downloads/aoeng/AutoClash/total?color=555555&amp;style=flat-square"></a>
   <a href="https://github.com/MetaCubeX/mihomo/tree/v1.19.34"><img alt="Mihomo v1.19.34" src="https://img.shields.io/badge/Mihomo-v1.19.34-222222?style=flat-square"></a>
+  <a href="LICENSE"><img alt="许可证 GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-555555?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -116,6 +117,12 @@ pwsh -File ./scripts/build-windows.ps1 -Installer
 ---
 
 [反馈 Beta 使用体验](https://github.com/aoeng/AutoClash/issues/new) 时，请写明系统、架构、客户端版本、连接模式与复现步骤。请先移除订阅地址、凭证、个人配置及目标域名。
+
+## 开源许可证
+
+除另有注明外，AutoClash 的原创代码采用 [GNU 通用公共许可证第 3 版](LICENSE)（仅限此版本，`GPL-3.0-only`）。
+
+第三方组件和规则数据保留各自的许可证。该许可不授予第三方订阅或节点的使用权。详见[免责声明](DISCLAIMER.md#版本许可与责任)。
 
 ## 友情链接
 

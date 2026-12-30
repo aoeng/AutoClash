@@ -23,6 +23,6 @@ AutoClash 用于在获得授权的设备和网络上管理连接、测试节点�
 
 项目按现状提供，维护者不保证第三方服务的安全性、持续可用性、性能或对特定用途的适用性。请根据自己的使用场景评估风险。本说明不排除或限制适用法律规定不可免除的责任。
 
-Mihomo、Wintun、Flutter 等第三方项目的权利和许可归各自权利人所有。再分发前请核对对应版本的许可证及源码交付要求。若目录引用或其他内容涉及权益问题，请在 [Issues](https://github.com/aoeng/AutoClash/issues) 提供不含凭证的公开出处与说明，供维护者核查。
+除另有注明外，AutoClash 的原创代码采用 [GPL-3.0-only](LICENSE)。Mihomo、Wintun、Flutter 等第三方组件和第三方规则数据保留各自的许可证。再分发前请核对对应版本的许可证及源码交付要求。若目录引用或其他内容涉及权益问题，请在 [Issues](https://github.com/aoeng/AutoClash/issues) 提供不含凭证的公开出处与说明，供维护者核查。
 
 [返回项目首页](README.md)

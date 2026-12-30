@@ -50,3 +50,9 @@ On **Windows**, use separate routing groups for browsing, gaming and downloads. 
 > Unmatched traffic goes directly to its destination. If no node is available, affected traffic also falls back to a direct connection, which can expose your network IP. AutoClash has no kill switch. See the [privacy and usage notice in Chinese](DISCLAIMER.md).
 
 When [filing an issue](https://github.com/aoeng/AutoClash/issues/new), include your OS, CPU, app version and steps to reproduce. Remove subscription URLs, credentials and personal network details.
+
+## License
+
+Unless otherwise noted, AutoClash's original source code is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+
+Third-party components and rule data retain their respective licenses. The project license grants no right to use third-party subscriptions or nodes.
