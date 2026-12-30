@@ -116,3 +116,7 @@ pwsh -File ./scripts/build-windows.ps1 -Installer
 ---
 
 [反馈 Beta 使用体验](https://github.com/aoeng/AutoClash/issues/new) 时，请写明系统、架构、客户端版本、连接模式与复现步骤。请先移除订阅地址、凭证、个人配置及目标域名。
+
+## 友情链接
+
+- [LINUX DO](https://linux.do/) · 新的理想型社区
